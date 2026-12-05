@@ -321,8 +321,6 @@ function shooter(gad) {
     this.devs.push(pipeR);
     this.devs.push(pipeW);
 
-    const watched = pipeR;
-
     say("    [take] step 2: dup read-end for doomed ...");
     const doomed = sc(S.dup, pipeR).i32;
     say("    [take] step 2: doomed fd=" + doomed);
@@ -330,6 +328,8 @@ function shooter(gad) {
       this.why = "dup failed errno=" + host().errno();
       return null;
     }
+    
+    const watched = doomed;
 
     const unit = this.fired;
     STATE.units[unit] = true;
