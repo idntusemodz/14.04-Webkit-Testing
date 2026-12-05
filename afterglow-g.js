@@ -296,14 +296,17 @@ function shooter(gad) {
 
   s.take = function (build, room) {
     this.why = null;
-    if (this.hold("/dev/dipsw") < 0) {
+    say("    [take] step 1: first hold /dev/dipsw ...");
+    const cloneFd = this.hold("/dev/dipsw");
+    say("    [take] step 1: fd=" + cloneFd);
+    if (cloneFd < 0) {
       this.why = "clone-refused errno=" + host().errno();
       return null;
     }
 
-    
-    
+    say("    [take] step 2: second hold (watched) ...");
     const watched = this.hold("/dev/dipsw");
+    say("    [take] step 2: watched fd=" + watched);
     if (watched < 0) {
       this.why = "second open of /dev/dipsw refused, errno " + host().errno();
       return null;
@@ -312,13 +315,17 @@ function shooter(gad) {
     STATE.units[unit] = true;
     this.fired++;
 
+    say("    [take] step 3: third open (doomed) ...");
     const doomed = sc(S.open, cstr("/dev/dipsw").at, 0).i32;
+    say("    [take] step 3: doomed fd=" + doomed);
     if (doomed < 0) {
       this.why = "third open of /dev/dipsw refused, errno " + host().errno();
       return null;
     }
 
+    say("    [take] step 4: kqueue ...");
     const q = sc(S.kqueue).i32;
+    say("    [take] step 4: kqueue fd=" + q);
     if (q < 0) {
       this.why = "kqueue() failed errno=" + host().errno();
       return null;
@@ -334,12 +341,15 @@ function shooter(gad) {
       ev.u8.fill(0, 16, 32);
       return sc(S.kevent, q, ev.at, 1, 0, 0, 0).i32;
     };
+    say("    [take] step 5: kevent arm ...");
     const armed = arm();
+    say("    [take] step 5: armed rv=" + armed);
     if (armed !== 0) {
       this.why = "kevent would not arm on unit " + unit + ", rv=" + armed
                  + " errno " + host().errno();
       return null;
     }
+    say("    [take] all guards passed, proceeding to spray");
 
     const rop = alloc(room || 0x400);
     const frame = alloc(0x100);
