@@ -1,7 +1,7 @@
-import { establishPrimitive } from "./core.js?v=1402";
-import { installWindowP, pairStatus } from "./mem.js?v=1402";
-import { int64 } from "./int64.js?v=1402";
-import { offsetsFor, PS4 } from "./ps4_offsets.js?v=1402";
+import { establishPrimitive } from "./core.js?v=1404b";
+import { installWindowP, pairStatus } from "./mem.js?v=1404b";
+import { int64 } from "./int64.js?v=1404b";
+import { offsetsFor, PS4 } from "./ps4_offsets.js?v=1404b";
 
 const outEl = document.getElementById("out");
 const stateEl = document.getElementById("state");
@@ -987,7 +987,7 @@ let allDone = false,
     if (params.get("afterglow")) {
       
       try {
-        const ag = await import("./afterglow-g.js?v=hen184-1402");
+        const ag = await import("./afterglow-g.js?v=hen184-1404b");
         
         const agCtx = {
           p: p, callAddr: callAddr, bufAddr: bufAddr, errno: errno,
