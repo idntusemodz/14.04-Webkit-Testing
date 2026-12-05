@@ -1,0 +1,228 @@
+/* ══════════════════════════════════════════════════════════════════════
+   PhantomHEN — iDntUseModz | style.css
+   Futuristic / Akatsuki / PS4 jailbreak UI
+   ══════════════════════════════════════════════════════════════════════ */
+
+* { margin:0; padding:0; box-sizing:border-box; }
+html, body { height:100%; overflow:hidden; }
+
+body {
+  display:flex; align-items:center; justify-content:center;
+  font-family:"Courier New",Courier,monospace;
+  color:#00ff41; background:#000;
+}
+
+/* ── matrix canvas ───────────────────────────────────────────────── */
+#matrix {
+  position:fixed; top:0; left:0;
+  width:100%; height:100%;
+  z-index:0; opacity:0.3;
+}
+
+/* ── scanline overlay ────────────────────────────────────────────── */
+.scanlines {
+  position:fixed; top:0; left:0;
+  width:100%; height:100%;
+  z-index:1; pointer-events:none;
+  background: repeating-linear-gradient(
+    to bottom,
+    transparent 0px, transparent 2px,
+    rgba(0,0,0,0.22) 2px, rgba(0,0,0,0.22) 3px
+  );
+}
+
+/* ── HUD corner brackets ─────────────────────────────────────────── */
+.hud-tl, .hud-tr, .hud-bl, .hud-br {
+  position:fixed; z-index:3; pointer-events:none;
+  width:48px; height:48px;
+  border-color:#cc0000; border-style:solid;
+  opacity:0.7;
+}
+.hud-tl { top:14px; left:14px;  border-width:2px 0 0 2px; }
+.hud-tr { top:14px; right:14px; border-width:2px 2px 0 0; }
+.hud-bl { bottom:14px; left:14px;  border-width:0 0 2px 2px; }
+.hud-br { bottom:14px; right:14px; border-width:0 2px 2px 0; }
+
+/* corner dots */
+.hud-tl::after, .hud-tr::after, .hud-bl::after, .hud-br::after {
+  content:''; position:absolute;
+  width:4px; height:4px; background:#cc0000; border-radius:50%;
+  box-shadow:0 0 6px #cc0000;
+  animation:dotPulse 2s ease-in-out infinite;
+}
+.hud-tl::after { top:-2px; left:-2px; }
+.hud-tr::after { top:-2px; right:-2px; }
+.hud-bl::after { bottom:-2px; left:-2px; }
+.hud-br::after { bottom:-2px; right:-2px; }
+@keyframes dotPulse { 0%,100%{opacity:0.5} 50%{opacity:1} }
+
+/* ── side data strips ────────────────────────────────────────────── */
+.hud-left-strip, .hud-right-strip {
+  position:fixed; top:50%; transform:translateY(-50%);
+  z-index:3; pointer-events:none;
+  display:flex; flex-direction:column; gap:12px;
+  font:9px/1 "Courier New",monospace;
+  letter-spacing:0.2em; color:#cc000055;
+}
+.hud-left-strip  { left:12px; align-items:flex-start; }
+.hud-right-strip { right:12px; align-items:flex-end; }
+.hud-left-strip  span, .hud-right-strip span {
+  animation:stripFlicker 3s step-start infinite;
+}
+.hud-left-strip  span:nth-child(2) { animation-delay:0.5s; }
+.hud-left-strip  span:nth-child(3) { animation-delay:1.0s; }
+.hud-left-strip  span:nth-child(4) { animation-delay:1.5s; }
+.hud-left-strip  span:nth-child(5) { animation-delay:2.0s; }
+.hud-right-strip span:nth-child(2) { animation-delay:0.3s; }
+.hud-right-strip span:nth-child(3) { animation-delay:0.9s; }
+.hud-right-strip span:nth-child(4) { animation-delay:1.4s; }
+.hud-right-strip span:nth-child(5) { animation-delay:1.8s; }
+@keyframes stripFlicker {
+  0%,80%,100%{opacity:0.3} 85%{opacity:0.9} 90%{opacity:0.3} 93%{opacity:0.8}
+}
+
+/* ── main card ───────────────────────────────────────────────────── */
+.content {
+  position:relative; z-index:2;
+  text-align:center;
+  padding:30px 36px 34px;
+  background:rgba(0,0,0,0.88);
+  border:1px solid #990000;
+  box-shadow:
+    0 0 0 1px #1a0000,
+    0 0 24px rgba(180,0,0,0.5),
+    0 0 80px rgba(180,0,0,0.12),
+    inset 0 0 40px rgba(0,0,0,0.7);
+  max-width:600px; width:92%;
+}
+
+/* top scan line on card */
+.content::before {
+  content:'';
+  position:absolute; top:0; left:0; right:0;
+  height:1px;
+  background:linear-gradient(90deg,transparent,#cc0000,transparent);
+  animation:topScan 2.5s ease-in-out infinite;
+}
+@keyframes topScan { 0%,100%{opacity:0.3} 50%{opacity:1} }
+
+/* ── main Akatsuki logo ──────────────────────────────────────────── */
+.main-logo {
+  width:80px; height:auto; margin-bottom:14px;
+  filter:drop-shadow(0 0 10px #cc000088) drop-shadow(0 0 24px #ff000044);
+  animation:mainLogoPulse 2.8s ease-in-out infinite;
+}
+@keyframes mainLogoPulse {
+  0%,100% { filter:drop-shadow(0 0 8px #cc000088) drop-shadow(0 0 20px #ff000033); }
+  50%     { filter:drop-shadow(0 0 20px #ff0000cc) drop-shadow(0 0 50px #ff000066); }
+}
+
+/* ── glitch title ────────────────────────────────────────────────── */
+.title {
+  position:relative;
+  font:"Courier New",Courier,monospace;
+  font-size:clamp(1.6rem,5vw,2.4rem);
+  font-weight:900;
+  letter-spacing:0.26em;
+  text-transform:uppercase;
+  color:#ff0000;
+  text-shadow:0 0 10px #ff0000, 0 0 28px rgba(255,0,0,0.6), 0 0 60px rgba(255,0,0,0.25);
+  margin-bottom:4px;
+  animation:glitch 5s infinite;
+}
+
+.title::before, .title::after {
+  content:attr(data-text);
+  position:absolute; left:0; right:0; top:0; overflow:hidden;
+}
+.title::before {
+  color:#0ff; clip-path:inset(0 0 60% 0);
+  animation:glitch-top 5s infinite; opacity:0.5;
+}
+.title::after {
+  color:#ff0000; clip-path:inset(60% 0 0 0);
+  animation:glitch-bot 5s infinite; opacity:0.5;
+}
+@keyframes glitch {
+  0%,90%,100%{transform:none}
+  91%{transform:skewX(-2deg) translateX(3px)}
+  92%{transform:skewX(2deg)  translateX(-3px)}
+  93%{transform:none}
+  95%{transform:translateX(4px) skewX(1deg)}
+  97%{transform:translateX(-4px)}
+}
+@keyframes glitch-top {
+  0%,90%,100%{transform:none;clip-path:inset(0 0 70% 0)}
+  91%{transform:translateX(-5px);clip-path:inset(0 0 55% 0)}
+  93%{transform:translateX(5px); clip-path:inset(5% 0 60% 0)}
+}
+@keyframes glitch-bot {
+  0%,90%,100%{transform:none;clip-path:inset(70% 0 0 0)}
+  92%{transform:translateX(5px); clip-path:inset(60% 0 0 0)}
+  94%{transform:translateX(-5px);clip-path:inset(65% 0 0 5%)}
+}
+
+/* ── brand line ──────────────────────────────────────────────────── */
+.brand-line {
+  font:"Courier New",monospace;
+  font-size:0.75rem;
+  color:#550000;
+  letter-spacing:0.15em;
+  margin-bottom:14px;
+}
+.brand-line .author {
+  color:#cc0000;
+  text-shadow:0 0 8px #cc000088;
+}
+
+/* ── subtitle ────────────────────────────────────────────────────── */
+.subtitle {
+  color:#00ff41;
+  font-size:clamp(0.65rem,1.8vw,0.82rem);
+  letter-spacing:0.1em;
+  margin-bottom:16px;
+  text-shadow:0 0 6px rgba(0,255,65,0.7);
+  opacity:0.85;
+}
+
+/* ── status ──────────────────────────────────────────────────────── */
+.status {
+  color:#00ff41;
+  font-size:clamp(0.7rem,1.8vw,0.9rem);
+  letter-spacing:0.1em;
+  min-height:1.4em;
+  margin-bottom:18px;
+  text-shadow:0 0 8px rgba(0,255,65,0.9);
+  animation:blink-caret 1.2s step-end infinite;
+}
+@keyframes blink-caret { 0%,100%{opacity:1} 50%{opacity:0.6} }
+
+/* ── start button ────────────────────────────────────────────────── */
+#startBtn {
+  position:relative; overflow:hidden;
+  background:transparent;
+  border:1px solid #cc0000;
+  color:#cc0000;
+  padding:12px 36px;
+  font:"Courier New",Courier,monospace;
+  font-size:clamp(0.75rem,1.8vw,0.95rem);
+  letter-spacing:0.26em;
+  text-transform:uppercase;
+  cursor:pointer;
+  transition:all 0.18s;
+  text-shadow:0 0 8px rgba(200,0,0,0.7);
+  box-shadow:0 0 12px rgba(200,0,0,0.25);
+}
+#startBtn::before {
+  content:''; position:absolute; inset:0;
+  background:linear-gradient(90deg,transparent,#ff000030,transparent);
+  transform:translateX(-100%); transition:transform 0.5s;
+}
+#startBtn:hover::before { transform:translateX(100%); }
+#startBtn:hover, #startBtn:focus {
+  background:#cc000018; color:#ff0000;
+  box-shadow:0 0 28px rgba(220,0,0,0.7), 0 0 60px rgba(220,0,0,0.3);
+  border-color:#ff0000;
+  text-shadow:0 0 12px #ff0000;
+  outline:none;
+}
