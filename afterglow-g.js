@@ -3,7 +3,7 @@ import { int64 } from "./int64.js";
 const S = {
   read: 3, open: 5, close: 6, ioctl: 54, mprotect: 74, socket: 97, setsockopt: 105,
   getuid: 24, kqueue: 362, kevent: 363, mmap: 477, lseek: 478, thr_self: 432,
-  getpid: 20, pipe: 42, sysctl: 202, socketpair: 135, dup: 41,
+  getpid: 20, pipe: 42, pipe2: 542, sysctl: 202, socketpair: 135, dup: 41,
   cpuset_getaffinity: 487, cpuset_setaffinity: 488,
   dynlib_get_list: 592, dynlib_get_info: 593,
 };
@@ -297,36 +297,38 @@ function shooter(gad) {
 
   s.take = function (build, room) {
     this.why = null;
-    say("    [take] step 1: first hold /dev/dipsw ...");
-    const cloneFd = this.hold("/dev/dipsw");
-    say("    [take] step 1: fd=" + cloneFd);
-    if (cloneFd < 0) {
-      this.why = "clone-refused errno=" + host().errno();
+
+    
+    say("    [take] step 1: pipe2() ...");
+    const pipeBuf = alloc(8);
+    const pipeRv = sc(S.pipe2, pipeBuf.at, 0).i32;
+    if (pipeRv < 0) {
+      this.why = "pipe2 failed errno=" + host().errno();
+      return null;
+    }
+    const pipeR = pipeBuf.dv.getInt32(0, true);
+    const pipeW = pipeBuf.dv.getInt32(4, true);
+    say("    [take] step 1: pipe read=" + pipeR + " write=" + pipeW);
+    this.devs.push(pipeR);
+    this.devs.push(pipeW);
+
+    const watched = pipeR;
+
+    say("    [take] step 2: dup read-end for doomed ...");
+    const doomed = sc(S.dup, pipeR).i32;
+    say("    [take] step 2: doomed fd=" + doomed);
+    if (doomed < 0) {
+      this.why = "dup failed errno=" + host().errno();
       return null;
     }
 
-    say("    [take] step 2: second hold (watched) ...");
-    const watched = this.hold("/dev/dipsw");
-    say("    [take] step 2: watched fd=" + watched);
-    if (watched < 0) {
-      this.why = "second open of /dev/dipsw refused, errno " + host().errno();
-      return null;
-    }
     const unit = this.fired;
     STATE.units[unit] = true;
     this.fired++;
 
-    say("    [take] step 3: third open (doomed) ...");
-    const doomed = sc(S.open, cstr("/dev/dipsw").at, 0).i32;
-    say("    [take] step 3: doomed fd=" + doomed);
-    if (doomed < 0) {
-      this.why = "third open of /dev/dipsw refused, errno " + host().errno();
-      return null;
-    }
-
-    say("    [take] step 4: kqueue ...");
+    say("    [take] step 3: kqueue ...");
     const q = sc(S.kqueue).i32;
-    say("    [take] step 4: kqueue fd=" + q);
+    say("    [take] step 3: kqueue fd=" + q);
     if (q < 0) {
       this.why = "kqueue() failed errno=" + host().errno();
       return null;
@@ -342,11 +344,11 @@ function shooter(gad) {
       ev.u8.fill(0, 16, 32);
       return sc(S.kevent, q, ev.at, 1, 0, 0, 0).i32;
     };
-    say("    [take] step 5: kevent arm ...");
+    say("    [take] step 4: kevent arm ...");
     const armed = arm();
-    say("    [take] step 5: armed rv=" + armed);
+    say("    [take] step 4: armed rv=" + armed);
     if (armed !== 0) {
-      this.why = "kevent would not arm on unit " + unit + ", rv=" + armed
+      this.why = "kevent would not arm, rv=" + armed
                  + " errno " + host().errno();
       return null;
     }
@@ -376,7 +378,9 @@ function shooter(gad) {
 
     const want = TUNE.seed;
     for (let i = 0; i < want; i++) {
-      if (this.hold("/dev/dipsw") < 0) break;
+      const d = sc(S.dup, pipeR).i32;
+      if (d < 0) break;
+      this.devs.push(d);
       STATE.clones++;
     }
 
@@ -423,7 +427,10 @@ function shooter(gad) {
     const t1 = (typeof performance !== "undefined") ? performance.now() : Date.now();
     this.window = t1 - t0;
     this.batched = batch;
-    for (let i = 0; i < TUNE.spare; i++) this.hold("/dev/dipsw");
+    for (let i = 0; i < TUNE.spare; i++) {
+      const d = sc(S.dup, pipeR).i32;
+      if (d >= 0) this.devs.push(d);
+    }
 
     this.sprayed = socks.length;
     const r = arm();
