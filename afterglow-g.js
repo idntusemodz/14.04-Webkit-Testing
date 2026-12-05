@@ -308,11 +308,11 @@ function shooter(gad) {
     this.why = null;
 
     
-    say("    [take] step 1: pipe2() ...");
+    say("    [take] step 1: pipe() ...");
     const pipeBuf = alloc(8);
-    const pipeRv = sc(S.pipe2, pipeBuf.at, 0).i32;
+    const pipeRv = sc(S.pipe, pipeBuf.at).i32;
     if (pipeRv < 0) {
-      this.why = "pipe2 failed errno=" + host().errno();
+      this.why = "pipe failed errno=" + host().errno();
       return null;
     }
     const pipeR = pipeBuf.dv.getInt32(0, true);
