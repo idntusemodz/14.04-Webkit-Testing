@@ -3,8 +3,9 @@ import { int64 } from "./int64.js";
 const S = {
   read: 3, open: 5, close: 6, ioctl: 54, mprotect: 74, socket: 97, setsockopt: 105,
   getuid: 24, kqueue: 362, kevent: 363, mmap: 477, lseek: 478, thr_self: 432,
-  getpid: 20, sysctl: 202, cpuset_getaffinity: 487,
-  cpuset_setaffinity: 488, dynlib_get_list: 592, dynlib_get_info: 593,
+  getpid: 20, pipe: 42, sysctl: 202, socketpair: 135, dup: 41,
+  cpuset_getaffinity: 487, cpuset_setaffinity: 488,
+  dynlib_get_list: 592, dynlib_get_info: 593,
 };
 
 const K = {
@@ -1041,37 +1042,114 @@ async function attempt(ctx, opts) {
 
     
     if (!kqOk) {
-      const kqCandidates = ["/dev/apm", "/dev/notification0", "/dev/notification1",
+      say("[preflight] dipsw has no kqueue support — running expanded probe ...");
+
+      
+      const kqTest = function (fd, filt) {
+        const tq = sc(S.kqueue).i32;
+        if (tq < 0) return -99;
+        const te = alloc(32);
+        te.dv.setUint32(0, fd >>> 0, true);
+        te.dv.setUint32(4, 0, true);
+        te.dv.setUint16(8, filt & 0xFFFF, true);  
+        te.dv.setUint16(10, 0x0001, true);         
+        te.dv.setUint32(12, 0, true);
+        te.u8.fill(0, 16, 32);
+        const rv = sc(S.kevent, tq, te.at, 1, 0, 0, 0).i32;
+        sc(S.close, tq);
+        return rv;
+      };
+
+      
+      {
+        const pbuf = alloc(8);
+        const prv = sc(S.pipe, pbuf.at).i32;
+        if (prv === 0) {
+          const prd = pbuf.dv.getInt32(0, true);
+          const pwr = pbuf.dv.getInt32(4, true);
+          const rdRv = kqTest(prd, 0xFFFF);   
+          const wrRv = kqTest(pwr, 0xFFFE);   
+          say("[kq-probe] pipe read-end kqueue READ=" + (rdRv === 0 ? "OK" : "FAIL rv=" + rdRv)
+              + "  write-end WRITE=" + (wrRv === 0 ? "OK" : "FAIL rv=" + wrRv));
+          sc(S.close, prd); sc(S.close, pwr);
+        } else {
+          say("[kq-probe] pipe() FAILED rv=" + prv + " errno=" + host().errno());
+        }
+      }
+
+      
+      {
+        const sfd = sc(S.socket, 2, 2, 0).i32;  
+        if (sfd >= 0) {
+          const srdRv = kqTest(sfd, 0xFFFF);
+          const swrRv = kqTest(sfd, 0xFFFE);
+          say("[kq-probe] socket(UDP) READ=" + (srdRv === 0 ? "OK" : "FAIL rv=" + srdRv)
+              + "  WRITE=" + (swrRv === 0 ? "OK" : "FAIL rv=" + swrRv));
+          sc(S.close, sfd);
+        }
+        const tfd = sc(S.socket, 2, 1, 0).i32;  
+        if (tfd >= 0) {
+          const trdRv = kqTest(tfd, 0xFFFF);
+          const twrRv = kqTest(tfd, 0xFFFE);
+          say("[kq-probe] socket(TCP) READ=" + (trdRv === 0 ? "OK" : "FAIL rv=" + trdRv)
+              + "  WRITE=" + (twrRv === 0 ? "OK" : "FAIL rv=" + twrRv));
+          sc(S.close, tfd);
+        }
+      }
+
+      
+      {
+        const spbuf = alloc(8);
+        const sprv = sc(S.socketpair, 1, 1, 0, spbuf.at).i32;  
+        if (sprv === 0) {
+          const sp0 = spbuf.dv.getInt32(0, true);
+          const sp1 = spbuf.dv.getInt32(4, true);
+          const sp0r = kqTest(sp0, 0xFFFF);
+          const sp0w = kqTest(sp0, 0xFFFE);
+          say("[kq-probe] socketpair(UNIX) fd0 READ=" + (sp0r === 0 ? "OK" : "FAIL")
+              + " WRITE=" + (sp0w === 0 ? "OK" : "FAIL"));
+          sc(S.close, sp0); sc(S.close, sp1);
+        } else {
+          say("[kq-probe] socketpair() FAILED rv=" + sprv + " errno=" + host().errno());
+        }
+      }
+
+      
+      const kqCandidates = [
+        "/dev/apm", "/dev/notification0", "/dev/notification1",
         "/dev/random", "/dev/urandom", "/dev/null", "/dev/zero", "/dev/rng",
-        "/dev/crypto", "/dev/dce", "/dev/hdmi", "/dev/camera"];
-      say("[preflight] dipsw has no kqueue support — probing alternatives ...");
+        "/dev/crypto", "/dev/dce", "/dev/hdmi", "/dev/camera",
+        "/dev/dmem0", "/dev/dmem1", "/dev/dmem2", "/dev/gc",
+        "/dev/ajm", "/dev/av_control", "/dev/icc_power", "/dev/icc_configuration",
+        "/dev/sbl_srv", "/dev/mbus_kmod", "/dev/console", "/dev/tty",
+        "/dev/ptmx", "/dev/bpf", "/dev/bpf0",
+        "/dev/hmd_cmd", "/dev/hmd_snsr", "/dev/uart_icc",
+        "/dev/nvhost-ctrl", "/dev/syscon", "/dev/acpi",
+        "/dev/pfskey", "/dev/srtc", "/dev/bluetooth",
+        "/dev/notification_server", "/dev/aout0", "/dev/aout1",
+        "/dev/mixer0", "/dev/dsp0", "/dev/cd0",
+      ];
       for (let ci = 0; ci < kqCandidates.length; ci++) {
         const cpath = kqCandidates[ci];
         const cfd = sc(S.open, cstr(cpath).at, 0).i32;
-        if (cfd < 0) { say("[kq-probe] " + cpath + " open REFUSED errno=" + host().errno()); continue; }
-        const cq = sc(S.kqueue).i32;
-        if (cq < 0) { sc(S.close, cfd); continue; }
-        const cev = alloc(32);
-        cev.dv.setUint32(0, cfd >>> 0, true);
-        cev.dv.setUint32(4, 0, true);
-        cev.dv.setUint16(8, 0xFFFF, true);
-        cev.dv.setUint16(10, 0x0001, true);
-        cev.dv.setUint32(12, 0, true);
-        cev.u8.fill(0, 16, 32);
-        const crv = sc(S.kevent, cq, cev.at, 1, 0, 0, 0).i32;
-        say("[kq-probe] " + cpath + " open=ok kevent=" + (crv === 0 ? "OK" : "FAIL rv=" + crv + " e=" + host().errno()));
-        
-        if (crv === 0) {
+        const cfd2 = cfd < 0 ? sc(S.open, cstr(cpath).at, 2).i32 : cfd;
+        if (cfd2 < 0) { say("[kq-probe] " + cpath + " open=NO e=" + host().errno()); continue; }
+        const rr = kqTest(cfd2, 0xFFFF);  
+        const wr = kqTest(cfd2, 0xFFFE);  
+        const tag = (rr === 0 ? "RD=OK" : "RD=NO") + " " + (wr === 0 ? "WR=OK" : "WR=NO");
+        if (rr === 0 || wr === 0) {
+          
           const extras = [];
           for (let mi = 0; mi < 4; mi++) {
             const mfd = sc(S.open, cstr(cpath).at, 0).i32;
             if (mfd >= 0) extras.push(mfd); else break;
           }
-          say("[kq-probe] " + cpath + " multi-open=" + (extras.length + 1));
+          say("[kq-probe] " + cpath + " " + tag + " multi=" + (extras.length + 1) + " *** HIT ***");
           for (let mi = 0; mi < extras.length; mi++) sc(S.close, extras[mi]);
+        } else {
+          say("[kq-probe] " + cpath + " " + tag);
         }
-        sc(S.close, cq);
-        sc(S.close, cfd);
+        sc(S.close, cfd2);
       }
     }
 
