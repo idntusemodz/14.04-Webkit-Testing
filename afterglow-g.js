@@ -1016,9 +1016,69 @@ async function attempt(ctx, opts) {
       if (fd >= 0) { multiCount++; multiTemps2.push(fd); } else break;
     }
     for (let i = 0; i < multiTemps2.length; i++) sc(S.close, multiTemps2[i]);
+    
+    let kqOk = false;
+    if (cloneOk) {
+      const probeFd = sc(S.open, cstr("/dev/dipsw").at, 0).i32;
+      if (probeFd >= 0) {
+        const probeQ = sc(S.kqueue).i32;
+        if (probeQ >= 0) {
+          const kev = alloc(32);
+          kev.dv.setUint32(0, probeFd >>> 0, true);
+          kev.dv.setUint32(4, 0, true);
+          kev.dv.setUint16(8, 0xFFFF, true);       
+          kev.dv.setUint16(10, 0x0001, true);       
+          kev.dv.setUint32(12, 0, true);
+          kev.u8.fill(0, 16, 32);
+          const armRv = sc(S.kevent, probeQ, kev.at, 1, 0, 0, 0).i32;
+          kqOk = (armRv === 0);
+          say("[preflight] dipsw kqueue EVFILT_READ: " + (kqOk ? "ok" : "FAILED rv=" + armRv + " errno=" + host().errno()));
+          sc(S.close, probeQ);
+        }
+        sc(S.close, probeFd);
+      }
+    }
+
+    
+    if (!kqOk) {
+      const kqCandidates = ["/dev/apm", "/dev/notification0", "/dev/notification1",
+        "/dev/random", "/dev/urandom", "/dev/null", "/dev/zero", "/dev/rng",
+        "/dev/crypto", "/dev/dce", "/dev/hdmi", "/dev/camera"];
+      say("[preflight] dipsw has no kqueue support — probing alternatives ...");
+      for (let ci = 0; ci < kqCandidates.length; ci++) {
+        const cpath = kqCandidates[ci];
+        const cfd = sc(S.open, cstr(cpath).at, 0).i32;
+        if (cfd < 0) { say("[kq-probe] " + cpath + " open REFUSED errno=" + host().errno()); continue; }
+        const cq = sc(S.kqueue).i32;
+        if (cq < 0) { sc(S.close, cfd); continue; }
+        const cev = alloc(32);
+        cev.dv.setUint32(0, cfd >>> 0, true);
+        cev.dv.setUint32(4, 0, true);
+        cev.dv.setUint16(8, 0xFFFF, true);
+        cev.dv.setUint16(10, 0x0001, true);
+        cev.dv.setUint32(12, 0, true);
+        cev.u8.fill(0, 16, 32);
+        const crv = sc(S.kevent, cq, cev.at, 1, 0, 0, 0).i32;
+        say("[kq-probe] " + cpath + " open=ok kevent=" + (crv === 0 ? "OK" : "FAIL rv=" + crv + " e=" + host().errno()));
+        
+        if (crv === 0) {
+          const extras = [];
+          for (let mi = 0; mi < 4; mi++) {
+            const mfd = sc(S.open, cstr(cpath).at, 0).i32;
+            if (mfd >= 0) extras.push(mfd); else break;
+          }
+          say("[kq-probe] " + cpath + " multi-open=" + (extras.length + 1));
+          for (let mi = 0; mi < extras.length; mi++) sc(S.close, extras[mi]);
+        }
+        sc(S.close, cq);
+        sc(S.close, cfd);
+      }
+    }
+
     say("[preflight] dipsw clone=" + (cloneOk ? "ok" : ("REFUSED errno=" + host().errno()))
         + " rdwr=" + (cloneFd0 < 0 && cloneFd1 >= 0 ? "needed" : "not-needed")
-        + " multi-open=" + multiCount + "/4");
+        + " multi-open=" + multiCount + "/4"
+        + " kqueue=" + (kqOk ? "ok" : "UNSUPPORTED"));
     if (!cloneOk) {
       say("[preflight] /dev/dipsw refused -- running device probe to find alternative UAF source");
       
