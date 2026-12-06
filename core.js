@@ -218,6 +218,7 @@ const identityBytes = new Uint8Array(8);
 
 let attemptNumber = 0;
 let attemptCeiling = 0;
+let compositionSubReason = "";
 let keepIndex = 0;
 let stopped = false;
 let keepAlive = null;
@@ -671,6 +672,7 @@ function resetAttemptState() {
   compositionState = 0;
   compositionLength = 0;
   compositionError = null;
+  compositionSubReason = "";
   liveCandidate = null;
   resetProfile();
   rwHeader.fill(0);
@@ -915,6 +917,7 @@ function loadHistoryCritical() {
       result[DUPLICATE_INDEX] = undefined;
       result = null;
       clearPredecessor();
+      compositionSubReason = "len=" + compositionLength;
       retrySafe = true;
       compositionState = 3;
       return;
@@ -977,6 +980,7 @@ function loadHistoryCritical() {
       zeroHeaderMiss = allZero(rwHeader, 0, CELL_BYTES);
       retrySafe =
         zeroHeaderMiss && !rwVectorTouched && !candidateMutationStarted;
+      compositionSubReason = zeroHeaderMiss ? "zero-hdr" : "rwHdr-fail:sid=" + uint32At(rwHeader, 0);
       candidate = null;
       clearPredecessor();
       compositionState = 3;
@@ -987,6 +991,7 @@ function loadHistoryCritical() {
     const identityProved = runIdentityProof(candidate);
     rwVectorTouched = false;
     if (!identityProved) {
+      compositionSubReason = "id=" + identityResult;
       candidate = null;
       clearPredecessor();
       compositionState = 3;
@@ -1007,6 +1012,7 @@ function loadHistoryCritical() {
       upgradedHeader !== Infinity &&
       upgradedHeader !== -Infinity;
     if (!upgradedFinite) {
+      compositionSubReason = "hdr-inf";
       candidate = null;
       clearPredecessor();
       compositionState = 3;
@@ -1016,6 +1022,7 @@ function loadHistoryCritical() {
     candidateMutationStarted = true;
     fakeHost.q0 = upgradedHeader;
     if (fakeHost.q0 !== upgradedHeader) {
+      compositionSubReason = "q0-write-fail";
       candidate = null;
       clearPredecessor();
       compositionState = 3;
@@ -1453,7 +1460,7 @@ function reportComposition() {
     if (!retrySafe) failed();
     else
       scheduleSafeRetry(
-        zeroHeaderMiss ? "zero-header-miss" : "composition-length-mismatch",
+        zeroHeaderMiss ? "zero-header-miss" : "comp-miss/" + compositionSubReason,
       );
     return;
   }
