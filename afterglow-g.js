@@ -202,7 +202,9 @@ function host() {
 
 function say(fmt) {
   host().mark("AG", fmt);
-  try { navigator.sendBeacon("http://192.168.1.171:8080/log", fmt); } catch(e) {}
+  try {
+    fetch("http://192.168.1.171:8080/ag_log?m=" + encodeURIComponent(fmt), { keepalive: true }).catch(function () {});
+  } catch (e) {}
 }
 
 const LOW = 0x100000000;
