@@ -1157,7 +1157,28 @@ async function attempt(ctx, opts) {
     gad[name] = at;
   }
 
-  // --- APM pre-flight probe ---
+    // --- /proc kcore probe (14.04: /dev kqueue dead; test procfs kernel access) ---
+  if (is1404) {
+    const kcore_paths = ["/proc/kcore", "/proc/0/mem", "/proc/1/mem", "/proc/self/mem", "/proc/curproc/mem"];
+    const readBuf = alloc(64);
+    for (let _pi = 0; _pi < kcore_paths.length; _pi++) {
+      const _p = kcore_paths[_pi];
+      const _fd = sc(S.open, cstr(_p).at, 0).i32;
+      if (_fd >= 0) {
+        wipe(readBuf, 64);
+        const _rv = sc(S.read, _fd, readBuf.at, 64).i32;
+        let _hex = "";
+        for (let _i = 0; _i < Math.min(_rv, 16) && _rv > 0; _i++)
+          _hex += ("0" + readBuf.u8[_i].toString(16)).slice(-2);
+        say("[kcore] " + _p + " open=YES fd=" + _fd + " read=" + _rv + " bytes=[" + _hex + "]");
+        sc(S.close, _fd);
+      } else {
+        say("[kcore] " + _p + " open=NO e=" + host().errno());
+      }
+    }
+  }
+
+// --- APM pre-flight probe ---
   {
     const cloneFd0 = sc(S.open, cstr("/dev/dipsw").at, 0).i32;
     const cloneFd1 = cloneFd0 < 0 ? sc(S.open, cstr("/dev/dipsw").at, 2).i32 : cloneFd0;
