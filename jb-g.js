@@ -2,6 +2,9 @@ import { establishPrimitive } from "./core.js?v=1404f";
 import { installWindowP, pairStatus } from "./mem.js?v=1404f";
 import { int64 } from "./int64.js?v=1404f";
 import { offsetsFor, PS4 } from "./ps4_offsets.js?v=1404f";
+// run23: static import — loads afterglow-g.js at page-load time, before primitive acquisition.
+// This avoids the await suspension after PRIMITIVE-OK that caused run22b to hang silently.
+import * as _afterglowMod from "./afterglow-g.js?v=hen184-run23";
 
 const outEl = document.getElementById("out");
 const stateEl = document.getElementById("state");
@@ -1030,7 +1033,8 @@ let allDone = false,
          (afterglow=probe) fires no trigger and patches nothing, so a restored
          page may run that. */
       try {
-        const ag = await import("./afterglow-g.js?v=hen184-run22");
+        // run23: use static import (loaded at page-start, before primitive).
+        const ag = _afterglowMod;
         // Exactly what afterglow reaches for, counted rather than guessed.
         const agCtx = {
           p: p, callAddr: callAddr, bufAddr: bufAddr, errno: errno,
