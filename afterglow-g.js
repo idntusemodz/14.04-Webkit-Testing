@@ -1080,11 +1080,16 @@ async function attempt(ctx, opts) {
   opts = opts || {};
   STATE.retry = false;
   const ua = navigator.userAgent || "";
-  const is1402 = /PlayStation\s+4[\/ ]14\.02(?![0-9])/i.test(ua);
-  const is1404 = /PlayStation\s+4[\/ ]14\.04(?![0-9])/i.test(ua);
+  say("[ua] " + ua.slice(0, 120));
+  const is1402raw = /PlayStation\s+4[\/ ]14\.02(?![0-9])/i.test(ua);
+  const is1404raw = /PlayStation\s+4[\/ ]14\.04(?![0-9])/i.test(ua);
+  // #fw1404 in URL hash forces 14.04 K offsets regardless of UA
+  const forceFw1404 = (typeof location !== "undefined" && location.hash && location.hash.indexOf("fw1404") !== -1);
+  const is1404 = is1404raw || forceFw1404;
+  const is1402 = is1402raw && !forceFw1404;
   _is1404 = is1404; // expose to module-scope helpers (loadPayload size guard)
   if (is1404) {
-    say("Akatsuki KERNEL PORT v4: FW 14.04 — K offsets + PATCHES + BOOTSTRAP from afterglow-web (VERIFIED), swap_rbp=0x0a81478");
+    say("Akatsuki KERNEL PORT v4: FW 14.04 — K offsets + PATCHES + BOOTSTRAP from afterglow-web (VERIFIED), swap_rbp=0x0a81478" + (forceFw1404 ? " [HASH-OVERRIDE]" : ""));
     Object.assign(K, K_1404);
     BOOTSTRAP = BOOTSTRAP_1404;
   } else if (is1402) {
