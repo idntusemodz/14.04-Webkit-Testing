@@ -1147,16 +1147,16 @@ async function attempt(ctx, opts) {
     }
     say("[preflight] HEN bin OK (" + preflightHen.length + " bytes, " + henBin14 + ")");
   } else {
-    say("[20-pre] 14.04: pre-fetching hen1404.bin before kernel ops");
-    preflightHen = await fetchBytes("hen1404.bin", "prefetch");
+    say("[21-pre] 14.04: pre-fetching hen1404.bin (sync XHR -- no GC pause)");
+    preflightHen = fetchBytesSync("hen1404.bin");
     if (!preflightHen || !preflightHen.length) {
-      say("[20-pre] hen1404.bin missing or empty -- kernel escape only");
+      say("[21-pre] hen1404.bin missing or empty -- kernel escape only");
       preflightHen = null;
     } else if (preflightHen[0] !== 0xe9) {
-      say("[20-pre] hen1404.bin bad magic 0x" + preflightHen[0].toString(16) + " -- kernel escape only");
+      say("[21-pre] hen1404.bin bad magic 0x" + preflightHen[0].toString(16) + " -- kernel escape only");
       preflightHen = null;
     } else {
-      say("[20-pre] hen1404.bin OK " + preflightHen.length + "b -- kernel ops starting");
+      say("[21-pre] hen1404.bin OK " + preflightHen.length + "b -- kernel ops starting");
     }
   }
   say("[17a] hen-block-done -- probe section starting");
@@ -2479,6 +2479,30 @@ say("[17c] surf-probes-done -- entering apm-preflight");
 }
 
 /* ------------------------------------------------------- Payload Loader */
+
+// Synchronous XHR fetch: no await, no yield, no GC window.
+// Used for the 14.04 pre-fetch which runs right after PRIMITIVE-OK where
+// an async suspension point can crash the page.
+function fetchBytesSync(url) {
+  try {
+    const xhr = new XMLHttpRequest();
+    xhr.open("GET", url + (url.indexOf("?") < 0 ? "?" : "&") + "_=" + Date.now(), false);
+    xhr.responseType = "arraybuffer";
+    xhr.send(null);
+    if (xhr.status !== 200) {
+      say("[sync] " + url + " HTTP " + xhr.status);
+      return null;
+    }
+    if (!xhr.response || !xhr.response.byteLength) {
+      say("[sync] " + url + " empty response");
+      return null;
+    }
+    return new Uint8Array(xhr.response);
+  } catch (e) {
+    say("[sync] " + url + " error: " + (e && e.message));
+    return null;
+  }
+}
 
 async function fetchBytes(url, tag) {
   try {
