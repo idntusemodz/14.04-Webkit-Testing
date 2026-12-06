@@ -1563,31 +1563,63 @@ async function attempt(ctx, opts) {
         if (_qe !== 22) break; // stop if not EINVAL (ENOTTY etc means bad cmd)
       }
 
-      // 2. DIRECT_MEMORY_ALLOCATE 0xc028a401 — struct (40 bytes)
-      //    { searchStart:i64, searchEnd:i64, len:i64, alignment:i64, memType:i32, _pad:i32 }
-      //    searchEnd must be > searchStart+len — was 0 (bug), now 0x200000000 (8 GB ceiling)
-      //    physAddr returned in-place at struct offset 0 on success
+      // 2a. FIONBIO reachability probe — any fd supports this
+      //     rv=0  -> ioctl path is live; EINVAL on ALLOCATE is a data issue
+      //     rv=-1 -> sandbox blocks all ioctls on this fd
+      { const _fb = alloc(4); wipe(_fb, 4);
+        const _fbrv = sc(S.ioctl, _dmFd, 0x8004667e, _fb.at).i32;
+        say("[dmem] FIONBIO rv=" + _fbrv + " e=" + host().errno()); }
+
+      // 2b. DIRECT_MEMORY_ALLOCATE 0xc028a401 Option A: physAddr output at [0]
+      //     [0 ]: physAddr placeholder (output written by kernel on success)
+      //     [8 ]: searchStart = 0
+      //     [16]: searchEnd   = 0x200000000 (8 GB)
+      //     [24]: len         = 2 MB
+      //     [32]: memType     (0=WB_ONION 1 2 3=WC_GARLIC)
       let _phLo = 0, _phHi = 0, _dmarv = -1;
-      for (let _mt = 1; _mt <= 3; _mt++) {
+      for (let _mt = 0; _mt <= 3; _mt++) {
         const _dmab = alloc(0x40); wipe(_dmab, 0x40);
-        // searchStart = 0
-        _dmab.dv.setUint32(0, 0, true); _dmab.dv.setUint32(4, 0, true);
-        // searchEnd = 0x200000000 (8 GB)
-        _dmab.dv.setUint32(8, 0, true); _dmab.dv.setUint32(12, 2, true);
-        // len = 2 MB
-        _dmab.dv.setUint32(16, 0x200000, true); _dmab.dv.setUint32(20, 0, true);
-        // alignment = 2 MB
+        // [8] searchStart = 0
+        _dmab.dv.setUint32(8,  0, true); _dmab.dv.setUint32(12, 0, true);
+        // [16] searchEnd = 0x200000000
+        _dmab.dv.setUint32(16, 0, true); _dmab.dv.setUint32(20, 2, true);
+        // [24] len = 2 MB
         _dmab.dv.setUint32(24, 0x200000, true); _dmab.dv.setUint32(28, 0, true);
-        // memoryType
+        // [32] memType
         _dmab.dv.setUint32(32, _mt, true);
         const _rv = sc(S.ioctl, _dmFd, 0xc028a401, _dmab.at).i32;
         const _e = host().errno();
-        say("[dmem] ALLOCATE(0xc028a401) memType=" + _mt + " rv=" + _rv + " e=" + _e);
+        say("[dmem] ALLOC_A memType=" + _mt + " rv=" + _rv + " e=" + _e);
         if (_rv === 0) {
           _dmarv = 0;
-          _phLo = _dmab.dv.getUint32(0,true); _phHi = _dmab.dv.getUint32(4,true);
-          say("[dmem] phys=0x"+_phHi.toString(16)+_phLo.toString(16).padStart(8,"0"));
+          _phLo = _dmab.dv.getUint32(0, true); _phHi = _dmab.dv.getUint32(4, true);
+          say("[dmem] phys_A=0x"+_phHi.toString(16)+_phLo.toString(16).padStart(8,"0"));
           break;
+        }
+      }
+      // 2c. Option B: searchStart at [0] overwritten with physAddr on success (+ memType=0)
+      if (_dmarv !== 0) {
+        for (let _mt = 0; _mt <= 3; _mt++) {
+          const _dmab = alloc(0x40); wipe(_dmab, 0x40);
+          // [0] searchStart=0 (physAddr written back here on success)
+          _dmab.dv.setUint32(0,  0, true); _dmab.dv.setUint32(4,  0, true);
+          // [8] searchEnd = 0x200000000
+          _dmab.dv.setUint32(8,  0, true); _dmab.dv.setUint32(12, 2, true);
+          // [16] len = 2 MB
+          _dmab.dv.setUint32(16, 0x200000, true); _dmab.dv.setUint32(20, 0, true);
+          // [24] alignment = 2 MB
+          _dmab.dv.setUint32(24, 0x200000, true); _dmab.dv.setUint32(28, 0, true);
+          // [32] memType
+          _dmab.dv.setUint32(32, _mt, true);
+          const _rv = sc(S.ioctl, _dmFd, 0xc028a401, _dmab.at).i32;
+          const _e = host().errno();
+          say("[dmem] ALLOC_B memType=" + _mt + " rv=" + _rv + " e=" + _e);
+          if (_rv === 0) {
+            _dmarv = 0;
+            _phLo = _dmab.dv.getUint32(0, true); _phHi = _dmab.dv.getUint32(4, true);
+            say("[dmem] phys_B=0x"+_phHi.toString(16)+_phLo.toString(16).padStart(8,"0"));
+            break;
+          }
         }
       }
       if (_dmarv === 0) {
