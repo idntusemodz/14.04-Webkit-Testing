@@ -1544,29 +1544,53 @@ async function attempt(ctx, opts) {
     } else {
       say("[dmem] fd=" + _dmFd);
 
-      // 1. DIRECT_MEMORY_QUERY 0xc010a406 — struct { start:i64, len:i64 } (16 bytes)
-      const _dmqb = alloc(0x20); wipe(_dmqb, 0x20);
-      const _dmqrv = sc(S.ioctl, _dmFd, 0xc010a406, _dmqb.at).i32;
-      say("[dmem] QUERY(0xc010a406) rv=" + _dmqrv + " e=" + host().errno());
-      if (_dmqrv === 0) {
-        const _q0l = _dmqb.dv.getUint32(0,true), _q0h = _dmqb.dv.getUint32(4,true);
-        const _q1l = _dmqb.dv.getUint32(8,true), _q1h = _dmqb.dv.getUint32(12,true);
-        say("[dmem] query out: [0]=0x"+_q0h.toString(16)+_q0l.toString(16).padStart(8,"0")
-            +" [8]=0x"+_q1h.toString(16)+_q1l.toString(16).padStart(8,"0"));
+      // 1. DIRECT_MEMORY_QUERY 0xc010a406 — struct { paddr:i64, flags:i32, _pad:i32 } (16 bytes)
+      //    Query info about physical address. Try paddr=0, paddr=0x1000, paddr=0x200000.
+      for (let _qpa = 0; _qpa < 3; _qpa++) {
+        const _qpas = [0, 0x1000, 0x200000][_qpa];
+        const _dmqb = alloc(0x20); wipe(_dmqb, 0x20);
+        _dmqb.dv.setUint32(0, _qpas, true); // paddr lo
+        const _dmqrv = sc(S.ioctl, _dmFd, 0xc010a406, _dmqb.at).i32;
+        const _qe = host().errno();
+        say("[dmem] QUERY(0xc010a406) paddr=0x"+_qpas.toString(16)+" rv="+_dmqrv+" e="+_qe);
+        if (_dmqrv === 0) {
+          const _q0l = _dmqb.dv.getUint32(0,true), _q0h = _dmqb.dv.getUint32(4,true);
+          const _q1l = _dmqb.dv.getUint32(8,true), _q1h = _dmqb.dv.getUint32(12,true);
+          say("[dmem] query out: [0]=0x"+_q0h.toString(16)+_q0l.toString(16).padStart(8,"0")
+              +" [8]=0x"+_q1h.toString(16)+_q1l.toString(16).padStart(8,"0"));
+          break;
+        }
+        if (_qe !== 22) break; // stop if not EINVAL (ENOTTY etc means bad cmd)
       }
 
       // 2. DIRECT_MEMORY_ALLOCATE 0xc028a401 — struct (40 bytes)
       //    { searchStart:i64, searchEnd:i64, len:i64, alignment:i64, memType:i32, _pad:i32 }
-      //    searchEnd=0 means "no upper bound" on PS4; physAddr returned in searchStart on success
-      const _dmab = alloc(0x40); wipe(_dmab, 0x40);
-      _dmab.dv.setUint32(16, 0x200000, true); // len = 2 MB
-      _dmab.dv.setUint32(24, 0x200000, true); // alignment = 2 MB
-      _dmab.dv.setUint32(32, 3, true);         // memoryType = 3 (DIRECT)
-      const _dmarv = sc(S.ioctl, _dmFd, 0xc028a401, _dmab.at).i32;
-      say("[dmem] ALLOCATE(0xc028a401) rv=" + _dmarv + " e=" + host().errno());
+      //    searchEnd must be > searchStart+len — was 0 (bug), now 0x200000000 (8 GB ceiling)
+      //    physAddr returned in-place at struct offset 0 on success
+      let _phLo = 0, _phHi = 0, _dmarv = -1;
+      for (let _mt = 1; _mt <= 3; _mt++) {
+        const _dmab = alloc(0x40); wipe(_dmab, 0x40);
+        // searchStart = 0
+        _dmab.dv.setUint32(0, 0, true); _dmab.dv.setUint32(4, 0, true);
+        // searchEnd = 0x200000000 (8 GB)
+        _dmab.dv.setUint32(8, 0, true); _dmab.dv.setUint32(12, 2, true);
+        // len = 2 MB
+        _dmab.dv.setUint32(16, 0x200000, true); _dmab.dv.setUint32(20, 0, true);
+        // alignment = 2 MB
+        _dmab.dv.setUint32(24, 0x200000, true); _dmab.dv.setUint32(28, 0, true);
+        // memoryType
+        _dmab.dv.setUint32(32, _mt, true);
+        const _rv = sc(S.ioctl, _dmFd, 0xc028a401, _dmab.at).i32;
+        const _e = host().errno();
+        say("[dmem] ALLOCATE(0xc028a401) memType=" + _mt + " rv=" + _rv + " e=" + _e);
+        if (_rv === 0) {
+          _dmarv = 0;
+          _phLo = _dmab.dv.getUint32(0,true); _phHi = _dmab.dv.getUint32(4,true);
+          say("[dmem] phys=0x"+_phHi.toString(16)+_phLo.toString(16).padStart(8,"0"));
+          break;
+        }
+      }
       if (_dmarv === 0) {
-        const _phLo = _dmab.dv.getUint32(0,true), _phHi = _dmab.dv.getUint32(4,true);
-        say("[dmem] phys=0x"+_phHi.toString(16)+_phLo.toString(16).padStart(8,"0"));
         // 3. mmap the allocated physical page
         const _dmmm = sc(S.mmap, 0, 0x200000, 3, 1, _dmFd, v(_phLo, _phHi));
         const _vaLo = _dmmm.lo >>> 0, _vaHi = _dmmm.hi >>> 0;
