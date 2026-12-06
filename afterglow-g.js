@@ -1124,11 +1124,9 @@ async function attempt(ctx, opts) {
     say("[preflight] Unsupported user agent; refusing to run exploit");
     return false;
   }
-  // run20: pre-fetch HEN before kernel ops on both paths.
-  // 14.04: hen1404.bin (293532b) fetched before pinCore/seedStubs -- at this point
-  //   only ~66MB is pinned (sprays=48), well under the OOM threshold.
-  // 14.02: hen1402_184.bin as before. vorab passed to loadPayload -- no second fetch
-  //   needed after escape, eliminating the post-uid-0 network round-trip.
+  // run22: at sprays=48 total memory is ~66MB -- post-escape loadPayload fetch is safe.
+  // No pre-fetch needed. 14.04 fetches hen1404.bin inside loadPayload after uid=0.
+  // 14.02: preflight fetch as before (unchanged path).
   let preflightHen = null;
   if (!is1404) {
     const henBin14 = "hen1402_184.bin";
@@ -1147,17 +1145,7 @@ async function attempt(ctx, opts) {
     }
     say("[preflight] HEN bin OK (" + preflightHen.length + " bytes, " + henBin14 + ")");
   } else {
-    say("[21-pre] 14.04: pre-fetching hen1404.bin (sync XHR -- no GC pause)");
-    preflightHen = fetchBytesSync("hen1404.bin");
-    if (!preflightHen || !preflightHen.length) {
-      say("[21-pre] hen1404.bin missing or empty -- kernel escape only");
-      preflightHen = null;
-    } else if (preflightHen[0] !== 0xe9) {
-      say("[21-pre] hen1404.bin bad magic 0x" + preflightHen[0].toString(16) + " -- kernel escape only");
-      preflightHen = null;
-    } else {
-      say("[21-pre] hen1404.bin OK " + preflightHen.length + "b -- kernel ops starting");
-    }
+    say("[22] 14.04: kernel ops starting -- HEN fetch deferred to post-escape (sprays=48, ~66MB budget)");
   }
   say("[17a] hen-block-done -- probe section starting");
 
@@ -2419,9 +2407,9 @@ say("[17c] surf-probes-done -- entering apm-preflight");
   // RCMgr kernel-code mutations. This feature is not required to initialize HEN.
 
   /* ---- EXERCISE ps4-hen RAW PAYLOAD, NO BINARY REWRITES ----
-     run20: both paths use vorab (pre-fetched blob) -- no second network fetch after escape.
-     14.04: hen1404.bin (293532b, GoldHEN 2.4b18.9) pre-fetched before kernel ops.
-     14.02: hen1402_184.bin pre-fetched in preflight block above. */
+     run22: at sprays=48 (~66MB total), post-escape fetch is safe.
+     14.04: loadPayload("hen1404.bin") -- fetches inline, no pre-fetch needed.
+     14.02: loadPayload("hen1402_184.bin", preflightHen) -- vorab, no second fetch. */
   if (!is1404) {
     const payloadFile = "hen1402_184.bin";
     say("[p] Attempting ps4-hen raw payload (" + payloadFile + ") for fw 14.02");
@@ -2449,29 +2437,24 @@ say("[17c] surf-probes-done -- entering apm-preflight");
       }, 4000);
     })();
   } else {
-    if (preflightHen) {
-      say("[p] 14.04: loading hen1404.bin (pre-fetched " + preflightHen.length + "b)");
-      try {
-        iface.payload = await loadPayload("hen1404.bin", preflightHen);
-      } catch (e) {
-        say("[p] 14.04 HEN error: " + (e && e.message));
-        iface.payload = false;
-      }
-      if (!iface.payload) {
-        say("[p] 14.04 HEN thread did NOT start");
-      } else {
-        say("[p] 14.04 HEN thread started -- GoldHEN should be active");
-        (function() {
-          var _k = k, _kbase = kbase, _is1404 = is1404;
-          setTimeout(function() {
-            try { verifyHenHooks(_k, _kbase, _is1404); }
-            catch (e) { say("[hen-beacon] threw: " + (e && e.message)); }
-          }, 4000);
-        })();
-      }
+    say("[p] 14.04: loading hen1404.bin (sprays=48, ~66MB -- post-escape fetch safe)");
+    try {
+      iface.payload = await loadPayload("hen1404.bin");
+    } catch (e) {
+      say("[p] 14.04 HEN error: " + (e && e.message));
+      iface.payload = false;
+    }
+    if (!iface.payload) {
+      say("[p] 14.04 HEN thread did NOT start");
     } else {
-      say("[20-noh-p] 14.04: hen1404.bin not available -- kernel escape confirmed if [9] appeared above");
-      iface.payload = null;
+      say("[p] 14.04 HEN thread started -- GoldHEN should be active");
+      (function() {
+        var _k = k, _kbase = kbase, _is1404 = is1404;
+        setTimeout(function() {
+          try { verifyHenHooks(_k, _kbase, _is1404); }
+          catch (e) { say("[hen-beacon] threw: " + (e && e.message)); }
+        }, 4000);
+      })();
     }
   }
 
@@ -2479,30 +2462,6 @@ say("[17c] surf-probes-done -- entering apm-preflight");
 }
 
 /* ------------------------------------------------------- Payload Loader */
-
-// Synchronous XHR fetch: no await, no yield, no GC window.
-// Used for the 14.04 pre-fetch which runs right after PRIMITIVE-OK where
-// an async suspension point can crash the page.
-function fetchBytesSync(url) {
-  try {
-    const xhr = new XMLHttpRequest();
-    xhr.open("GET", url + (url.indexOf("?") < 0 ? "?" : "&") + "_=" + Date.now(), false);
-    xhr.responseType = "arraybuffer";
-    xhr.send(null);
-    if (xhr.status !== 200) {
-      say("[sync] " + url + " HTTP " + xhr.status);
-      return null;
-    }
-    if (!xhr.response || !xhr.response.byteLength) {
-      say("[sync] " + url + " empty response");
-      return null;
-    }
-    return new Uint8Array(xhr.response);
-  } catch (e) {
-    say("[sync] " + url + " error: " + (e && e.message));
-    return null;
-  }
-}
 
 async function fetchBytes(url, tag) {
   try {
