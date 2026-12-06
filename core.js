@@ -1421,7 +1421,7 @@ function reportComposition() {
         String(compositionError?.message).slice(0, 80),
     );
     if (!retrySafe) failed();
-    else scheduleSafeRetry("placement-throw");
+    else scheduleSafeRetry("place/" + String(compositionError?.name || "?") + ":" + String(compositionError?.message || "").slice(0, 55));
     return;
   }
 
