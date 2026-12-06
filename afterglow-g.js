@@ -1418,20 +1418,27 @@ async function attempt(ctx, opts) {
           say(_ppl); STATE.surfLines.push(_ppl);
         } catch(_ppe) { say("[surf-ext] physhm ex: " + _ppe.message); } }
 
-        // 653 blockpool_open + 654 blockpool_map — run12: use callAddr(_extFound[654])
-        // run11: sc(654) threw "no libkernel stub for syscall 654" — sc() uses S.* not _extFound
-        // fix: host().callAddr(_lk2.add32(_extFound[654]), args)
+        // 653 blockpool_open + 654 blockpool_map — run13: register STATE.stubs[654] first
+        // run12: callAddr routes through stubFor(num) -> STATE.stubs[num]
+        //   654 was never in STATE.stubs so it threw despite having a valid pointer
+        // fix: STATE.stubs[654] = _lk2.add32(_extFound[654]) then sc(654, fd, ...)
         if (_extFound[653] !== undefined) { try {
           const _bpsa = _lk2.add32(_extFound[653]);
           const _bpr = host().callAddr(_bpsa, [0, 0, 0]).i32;
           const _bpl = "[bp] blockpool_open fd=" + _bpr + " e=" + host().errno();
           say(_bpl); STATE.surfLines.push(_bpl);
           if (_bpr >= 0 && _extFound[654] !== undefined) {
+            // register 654/655/657 in STATE.stubs so sc() can find them
+            STATE.stubs[654] = _lk2.add32(_extFound[654]);
+            if (_extFound[655] !== undefined) STATE.stubs[655] = _lk2.add32(_extFound[655]);
+            if (_extFound[657] !== undefined) STATE.stubs[657] = _lk2.add32(_extFound[657]);
+            STATE.surfLines.push("[bp] stubs registered: 654=0x" + _extFound[654].toString(16) +
+              " 655=0x" + (_extFound[655]||0).toString(16) + " 657=0x" + (_extFound[657]||0).toString(16));
             const _bpmsa = _lk2.add32(_extFound[654]);
 
-            // layout A: (fd, addrPtr, len, prot, flags) — in/out pointer for VA
+            // layout A: sc(654, fd, addrPtr, len, prot, flags) — in/out pointer for VA
             const _bpAddrA = alloc(8); wipe(_bpAddrA, 8);
-            const _bpmA = host().callAddr(_bpmsa, [_bpr, _bpAddrA.at, 0x200000, 3, 0]).i32;
+            const _bpmA = sc(654, _bpr, _bpAddrA.at, 0x200000, 3, 0).i32;
             const _bpmAva = _bpAddrA.dv.getUint32(0, true);
             const _bpmlA = "[bp] bpmap layoutA rv=" + _bpmA + " e=" + host().errno() + " va=0x" + _bpmAva.toString(16);
             say(_bpmlA); STATE.surfLines.push(_bpmlA);
@@ -1445,30 +1452,29 @@ async function attempt(ctx, opts) {
               } catch(_re) { STATE.surfLines.push("[bp] read ex: " + _re.message); }
             }
 
-            // layout B: (fd, addrHint, len, prot, flags) — addr as value
-            const _bpAddrB = alloc(8); wipe(_bpAddrB, 8);
-            const _bpmB = host().callAddr(_bpmsa, [_bpr, 0, 0x200000, 3, 0]).i32;
+            // layout B: sc(654, fd, addrHint=0, len, prot, flags) — kernel picks VA
+            const _bpmB = sc(654, _bpr, 0, 0x200000, 3, 0).i32;
             const _bpmlB = "[bp] bpmap layoutB rv=" + _bpmB + " e=" + host().errno();
             say(_bpmlB); STATE.surfLines.push(_bpmlB);
-            if (_bpmB > 0 && (_bpmB & 0xffff0000) !== 0) {
-              STATE.surfLines.push("[bp] *** MAP-B OK! va=0x" + _bpmB.toString(16));
+            if (_bpmB > 0 && (_bpmB >>> 24) !== 0xff) {
+              STATE.surfLines.push("[bp] *** MAP-B OK! va=0x" + (_bpmB>>>0).toString(16));
             }
 
-            // layout C: (fd, addrHint, len, prot, align, flags) — with 2MB alignment
-            const _bpmC = host().callAddr(_bpmsa, [_bpr, 0, 0x200000, 3, 0x200000, 0]).i32;
+            // layout C: sc(654, fd, addrHint=0, len, prot, align, flags) — with alignment
+            const _bpmC = sc(654, _bpr, 0, 0x200000, 3, 0x200000, 0).i32;
             const _bpmlC = "[bp] bpmap layoutC rv=" + _bpmC + " e=" + host().errno();
             say(_bpmlC); STATE.surfLines.push(_bpmlC);
 
-            // layout D: (addrPtr, len, prot, flags) — no explicit fd
+            // layout D: sc(654, addrPtr, len, prot, flags) — no explicit fd
             const _bpAddrD = alloc(8); wipe(_bpAddrD, 8);
-            const _bpmD = host().callAddr(_bpmsa, [_bpAddrD.at, 0x200000, 3, 0]).i32;
+            const _bpmD = sc(654, _bpAddrD.at, 0x200000, 3, 0).i32;
             const _bpmDva = _bpAddrD.dv.getUint32(0, true);
             const _bpmlD = "[bp] bpmap layoutD(noFd) rv=" + _bpmD + " e=" + host().errno() + " va=0x" + _bpmDva.toString(16);
             say(_bpmlD); STATE.surfLines.push(_bpmlD);
 
-            // layout E: (fd, addrPtr, len, align, prot, flags) — align before prot
+            // layout E: sc(654, fd, addrPtr, len, align, prot, flags) — align before prot
             const _bpAddrE = alloc(8); wipe(_bpAddrE, 8);
-            const _bpmE = host().callAddr(_bpmsa, [_bpr, _bpAddrE.at, 0x200000, 0x200000, 3, 0]).i32;
+            const _bpmE = sc(654, _bpr, _bpAddrE.at, 0x200000, 0x200000, 3, 0).i32;
             const _bpmEva = _bpAddrE.dv.getUint32(0, true);
             const _bpmlE = "[bp] bpmap layoutE(align3rd) rv=" + _bpmE + " e=" + host().errno() + " va=0x" + _bpmEva.toString(16);
             say(_bpmlE); STATE.surfLines.push(_bpmlE);
