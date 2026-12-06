@@ -1410,11 +1410,12 @@ async function attempt(ctx, opts) {
         "/dev/pup_update", "/dev/s3da", "/dev/bluetooth_hid",
         "/dev/devstat",
       ];
+      let _kqNoOpen = 0, _kqNoFilter = 0;
       for (let ci = 0; ci < kqCandidates.length; ci++) {
         const cpath = kqCandidates[ci];
         const cfd = sc(S.open, cstr(cpath).at, 0).i32;
         const cfd2 = cfd < 0 ? sc(S.open, cstr(cpath).at, 2).i32 : cfd;
-        if (cfd2 < 0) { say("[kq-probe] " + cpath + " open=NO e=" + host().errno()); continue; }
+        if (cfd2 < 0) { _kqNoOpen++; continue; }
         const rr = kqTest(cfd2, 0xFFFF);  // EVFILT_READ
         const wr = kqTest(cfd2, 0xFFFE);  // EVFILT_WRITE
         const tag = (rr === 0 ? "RD=OK" : "RD=NO") + " " + (wr === 0 ? "WR=OK" : "WR=NO");
@@ -1433,10 +1434,11 @@ async function attempt(ctx, opts) {
             say("[kq-probe] >>> selected " + cpath + " as UAF device (kqfilter + multi-open)");
           }
         } else {
-          say("[kq-probe] " + cpath + " " + tag);
+          _kqNoFilter++;
         }
         sc(S.close, cfd2);
       }
+      say("[kq-probe] scan done: " + kqCandidates.length + " candidates, " + _kqNoOpen + " open=NO, " + _kqNoFilter + " open+kqfail");
     }
 
     say("[preflight] dipsw clone=" + (cloneOk ? "ok" : ("REFUSED errno=" + host().errno()))
