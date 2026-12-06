@@ -41,7 +41,7 @@ const K = {
  * padding/ghKmem: from afterglow-web, zero-transition + func@466890 identical. */
 const K_1404 = {
   anchor:    0x00e6c30,
-  swap_rbp:  0x0a81418,
+  swap_rbp:  0x0a81478,  // [rva 0x0a81478 | 14.04 | dump-verified]
   prison0:   0x0111fa18,
   rootvnode: 0x02136e90,
   padding:   0x0b3a258,
@@ -1086,7 +1086,7 @@ async function attempt(ctx, opts) {
   const is1404 = /PlayStation\s+4[\/ ]14\.04(?![0-9])/i.test(ua);
   _is1404 = is1404; // expose to module-scope helpers (loadPayload size guard)
   if (is1404) {
-    say("Akatsuki KERNEL PORT v4: FW 14.04 — K offsets + PATCHES + BOOTSTRAP from afterglow-web (VERIFIED), swap_rbp=0x0a81418");
+    say("Akatsuki KERNEL PORT v4: FW 14.04 — K offsets + PATCHES + BOOTSTRAP from afterglow-web (VERIFIED), swap_rbp=0x0a81478");
     Object.assign(K, K_1404);
     BOOTSTRAP = BOOTSTRAP_1404;
   } else if (is1402) {
@@ -1097,7 +1097,7 @@ async function attempt(ctx, opts) {
   }
   // fw-aware preflight: try hen1404.bin on 14.04 hw, fall back to hen1402_184.bin
   const henBin = is1404 ? "hen1404.bin" : "hen1402_184.bin";
-  let preflightHen = await fetchBytes(henBin, "preflight");
+  say("[preflight] fetching " + henBin + " from server ...");`r`n  let preflightHen = await fetchBytes(henBin, "preflight");
   if (is1404 && (!preflightHen || !preflightHen.length)) {
     say("[preflight] hen1404.bin not found, falling back to hen1402_184.bin on 14.04 hw");
     preflightHen = await fetchBytes("hen1402_184.bin", "preflight");
