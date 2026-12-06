@@ -1418,77 +1418,75 @@ async function attempt(ctx, opts) {
           say(_ppl); STATE.surfLines.push(_ppl);
         } catch(_ppe) { say("[surf-ext] physhm ex: " + _ppe.message); } }
 
-        // 653 blockpool_open + 654 blockpool_map — run13: register STATE.stubs[654] first
-        // run12: callAddr routes through stubFor(num) -> STATE.stubs[num]
-        //   654 was never in STATE.stubs so it threw despite having a valid pointer
-        // fix: STATE.stubs[654] = _lk2.add32(_extFound[654]) then sc(654, fd, ...)
+        // 653 blockpool_open + 654 blockpool_map -- run14
+        // run13: all layouts EINVAL. kernel dump analysis reveals two checks:
+        //   (1) helper+0x50: pool page granularity must == 0x1000
+        //       blockpool_open(0,0,0) may produce granularity=0 -> fix: open with arg2=0x1000
+        //   (2) helper+0x60: prot & 0x30000000 must == 0x10000000 (bit 28, PS4 coherency)
+        //       run13 used prot=3 -> 3 & 0x30000000 = 0 -> always EINVAL -> fix: prot=0x10000003
         if (_extFound[653] !== undefined) { try {
           const _bpsa = _lk2.add32(_extFound[653]);
-          const _bpr = host().callAddr(_bpsa, [0, 0, 0]).i32;
-          const _bpl = "[bp] blockpool_open fd=" + _bpr + " e=" + host().errno();
-          say(_bpl); STATE.surfLines.push(_bpl);
-          if (_bpr >= 0 && _extFound[654] !== undefined) {
-            // register 654/655/657 in STATE.stubs so sc() can find them
+          if (_extFound[654] !== undefined) {
             STATE.stubs[654] = _lk2.add32(_extFound[654]);
             if (_extFound[655] !== undefined) STATE.stubs[655] = _lk2.add32(_extFound[655]);
             if (_extFound[657] !== undefined) STATE.stubs[657] = _lk2.add32(_extFound[657]);
-            STATE.surfLines.push("[bp] stubs registered: 654=0x" + _extFound[654].toString(16) +
-              " 655=0x" + (_extFound[655]||0).toString(16) + " 657=0x" + (_extFound[657]||0).toString(16));
-            const _bpmsa = _lk2.add32(_extFound[654]);
-
-            // layout A: sc(654, fd, addrPtr, len, prot, flags) — in/out pointer for VA
-            const _bpAddrA = alloc(8); wipe(_bpAddrA, 8);
-            const _bpmA = sc(654, _bpr, _bpAddrA.at, 0x200000, 3, 0).i32;
-            const _bpmAva = _bpAddrA.dv.getUint32(0, true);
-            const _bpmlA = "[bp] bpmap layoutA rv=" + _bpmA + " e=" + host().errno() + " va=0x" + _bpmAva.toString(16);
-            say(_bpmlA); STATE.surfLines.push(_bpmlA);
-            if (_bpmA === 0 && _bpmAva !== 0 && _bpmAva !== 0xffffffff) {
-              const _bprlA = "[bp] *** MAP-A OK! reading first 8 bytes at 0x" + _bpmAva.toString(16);
-              say(_bprlA); STATE.surfLines.push(_bprlA);
-              try {
-                const _bprd = host().p.read8(_bpAddrA);
-                const _rline = "[bp] read[0] lo=0x" + (_bprd.low>>>0).toString(16) + " hi=0x" + (_bprd.hi>>>0).toString(16);
-                say(_rline); STATE.surfLines.push(_rline);
-              } catch(_re) { STATE.surfLines.push("[bp] read ex: " + _re.message); }
-            }
-
-            // layout B: sc(654, fd, addrHint=0, len, prot, flags) — kernel picks VA
-            const _bpmB = sc(654, _bpr, 0, 0x200000, 3, 0).i32;
-            const _bpmlB = "[bp] bpmap layoutB rv=" + _bpmB + " e=" + host().errno();
-            say(_bpmlB); STATE.surfLines.push(_bpmlB);
-            if (_bpmB > 0 && (_bpmB >>> 24) !== 0xff) {
-              STATE.surfLines.push("[bp] *** MAP-B OK! va=0x" + (_bpmB>>>0).toString(16));
-            }
-
-            // layout C: sc(654, fd, addrHint=0, len, prot, align, flags) — with alignment
-            const _bpmC = sc(654, _bpr, 0, 0x200000, 3, 0x200000, 0).i32;
-            const _bpmlC = "[bp] bpmap layoutC rv=" + _bpmC + " e=" + host().errno();
-            say(_bpmlC); STATE.surfLines.push(_bpmlC);
-
-            // layout D: sc(654, addrPtr, len, prot, flags) — no explicit fd
-            const _bpAddrD = alloc(8); wipe(_bpAddrD, 8);
-            const _bpmD = sc(654, _bpAddrD.at, 0x200000, 3, 0).i32;
-            const _bpmDva = _bpAddrD.dv.getUint32(0, true);
-            const _bpmlD = "[bp] bpmap layoutD(noFd) rv=" + _bpmD + " e=" + host().errno() + " va=0x" + _bpmDva.toString(16);
-            say(_bpmlD); STATE.surfLines.push(_bpmlD);
-
-            // layout E: sc(654, fd, addrPtr, len, align, prot, flags) — align before prot
-            const _bpAddrE = alloc(8); wipe(_bpAddrE, 8);
-            const _bpmE = sc(654, _bpr, _bpAddrE.at, 0x200000, 0x200000, 3, 0).i32;
-            const _bpmEva = _bpAddrE.dv.getUint32(0, true);
-            const _bpmlE = "[bp] bpmap layoutE(align3rd) rv=" + _bpmE + " e=" + host().errno() + " va=0x" + _bpmEva.toString(16);
-            say(_bpmlE); STATE.surfLines.push(_bpmlE);
-
-            // report unmap stub addr
-            if (_extFound[655] !== undefined) {
-              STATE.surfLines.push("[bp] unmap(655) stub=0x" + _extFound[655].toString(16) + " batch(657) stub=0x" + (_extFound[657]||0).toString(16));
-            }
-
-            sc(S.close, _bpr);
-          } else if (_bpr >= 0) {
-            STATE.surfLines.push("[bp] 654 stub not found in ext-scan — recheck probe list");
-            sc(S.close, _bpr);
           }
+          STATE.surfLines.push("[bp] stubs: 654=" + (STATE.stubs[654] ? "ok" : "miss") +
+            " 655=" + (STATE.stubs[655] ? "ok" : "miss") + " 657=" + (STATE.stubs[657] ? "ok" : "miss"));
+
+          // helper: open blockpool fd, map len=0x200000 at prot, report result, close
+          const _bpRun = function(openArgs, prot) {
+            const _fd = host().callAddr(_bpsa, openArgs).i32;
+            const _oe = host().errno();
+            if (_fd < 0) {
+              STATE.surfLines.push("[bp] open(" + openArgs + ") FAIL e=" + _oe);
+              return false;
+            }
+            STATE.surfLines.push("[bp] open(" + openArgs + ") fd=" + _fd + " e=" + _oe);
+            const _ap = alloc(8); wipe(_ap, 8);
+            const _rv = sc(654, _fd, _ap.at, 0x200000, prot, 0).i32;
+            const _va = _ap.dv.getUint32(0, true);
+            const _me = host().errno();
+            const _ml = "[bp] map(p=0x" + prot.toString(16) + " o=" + openArgs + ") rv=" + _rv + " e=" + _me + " va=0x" + _va.toString(16);
+            say(_ml); STATE.surfLines.push(_ml);
+            if (_rv === 0 && _va !== 0 && _va !== 0xffffffff) {
+              STATE.surfLines.push("[bp] *** MAP OK! prot=0x" + prot.toString(16) + " open=" + openArgs);
+              try {
+                const _rd = host().p.read8(_ap);
+                STATE.surfLines.push("[bp] rd lo=0x" + (_rd.low>>>0).toString(16) + " hi=0x" + (_rd.hi>>>0).toString(16));
+              } catch(_re) { STATE.surfLines.push("[bp] rd ex: " + _re.message); }
+              sc(S.close, _fd);
+              return true;
+            }
+            sc(S.close, _fd);
+            return false;
+          };
+
+          // round 1: open with pageSize=0x1000 (hypothesis: arg2 sets granularity)
+          if (!_bpRun([0, 0x1000, 0], 0x10000003)) {
+            _bpRun([0, 0x1000, 0], 3);
+          }
+          // round 2: open with totalSize=2MB + pageSize=0x1000
+          if (!_bpRun([0x200000, 0x1000, 0], 0x10000003)) {
+            _bpRun([0x200000, 0x1000, 0], 3);
+          }
+          // round 3: original open args, corrected prot
+          _bpRun([0, 0, 0], 0x10000003);
+          _bpRun([0, 0, 0], 0x10000000);
+
+          // round 4: fd as last arg (mmap-style: addr, len, prot, flags, fd)
+          if (_extFound[654] !== undefined) {
+            const _fd4 = host().callAddr(_bpsa, [0, 0x1000, 0]).i32;
+            if (_fd4 >= 0) {
+              const _ap4 = alloc(8); wipe(_ap4, 8);
+              const _rv4a = sc(654, _ap4.at, 0x200000, 0x10000003, 0, _fd4).i32;
+              STATE.surfLines.push("[bp] mapFdLast(A) rv=" + _rv4a + " e=" + host().errno());
+              const _rv4b = sc(654, 0, 0x200000, 0x10000003, 0, _fd4).i32;
+              STATE.surfLines.push("[bp] mapFdLast(B) rv=" + _rv4b + " e=" + host().errno());
+              sc(S.close, _fd4);
+            }
+          }
+
         } catch(_bpe) {
           const _bpel = "[bp] blockpool ex: " + _bpe.message;
           say(_bpel); STATE.surfLines.push(_bpel);
