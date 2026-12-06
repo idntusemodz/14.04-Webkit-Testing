@@ -470,10 +470,10 @@ PS4["13.50"] = {
   k_scan_stage1: 0x40000,
   k_scan_stage2: 0x60000,
 
-  
-  
-  
-  
+  // KERNEL RVAs measured 2026-09-16 from kernel_1350.elf (kdump5 tier0->rebase
+  // ->tier1, kderive 16/16, adversarially verified 16/16 GO). 13.50 is its own
+  // build (!= 13.52): .text moved from 13.00 by idt_rsvd +0x20, sysctl_handle_int
+  // +0x450, evf_cv +0x440; jmp_rsi/kl_lock/sysent carried; all .data identical.
   k_idt_rsvd: 0x1c1d60,
   k_sysctl_handle_int: 0x3fa4e0,
   k_jmp_rsi: 0x47b31,
@@ -490,8 +490,8 @@ PS4["13.50"] = {
   k_arg1_maxfiles: 0x22cc474,
   k_prison0: 0x1a5c0c0,
   k_rootvnode: 0x2136e90,
-  kpatch: "1350.bin", 
-  payload: "payload2.bin", 
+  kpatch: "1350.bin", // BUILT (anchored in kernel_1350.elf); kpatch.js 10/10, both neg controls refuse; UNTESTED on hw
+  payload: "payload2.bin", // PS4-HEN, works through 13.52
 };
 
 PS4["13.52"] = Object.assign({}, PS4["13.50"], {
@@ -528,7 +528,7 @@ PS4["13.52"] = Object.assign({}, PS4["13.50"], {
 });
 
 PS4["13.02"] = Object.assign({}, PS4["13.00"], {
-  alias_of: "13.00", 
+  alias_of: "13.00", // WebKit + libkernel only; kernel side below is MEASURED
 
   k_idt_rsvd: 0x1c1d50,
   k_sysctl_handle_int: 0x3fa0a0,
@@ -546,8 +546,8 @@ PS4["13.02"] = Object.assign({}, PS4["13.00"], {
   k_arg1_maxfiles: 0x22cc474,
   k_prison0: 0x1a5c0c0,
   k_rootvnode: 0x2136e90,
-  kpatch: "1302.bin", 
-  payload: "payload2.bin", 
+  kpatch: "1302.bin", // ported from 1300.c, 18 sites +0x10; HW-PROVEN on 13.02 (KEXEC rc=0, pass=51)
+  payload: "payload2.bin", // PS4-HEN, works through 13.52; replaces the non-shipped 13.00 placeholder
   fw_status:
     "state=663-JB+KPATCH-PROVEN-on-hw-pass=51 shares=13.00 (webkit+libkernel, PRIMITIVE-OK) " +
     "kernel_rvas=MEASURED-from-kernel_1302.elf (16/16 GO) same-kernel-as=13.04 " +
@@ -555,7 +555,7 @@ PS4["13.02"] = Object.assign({}, PS4["13.00"], {
 });
 
 PS4["13.04"] = Object.assign({}, PS4["13.00"], {
-  alias_of: "13.00", 
+  alias_of: "13.00", // WebKit + libkernel only; kernel side below is MEASURED
 
   k_idt_rsvd: 0x1c1d50,
   k_sysctl_handle_int: 0x3fa0a0,
@@ -573,8 +573,8 @@ PS4["13.04"] = Object.assign({}, PS4["13.00"], {
   k_arg1_maxfiles: 0x22cc474,
   k_prison0: 0x1a5c0c0,
   k_rootvnode: 0x2136e90,
-  kpatch: "1302.bin", 
-  payload: "payload2.bin", 
+  kpatch: "1302.bin", // SAME kernel as 13.02 -> reuses the one blob (HW-PROVEN on 13.02)
+  payload: "payload2.bin", // PS4-HEN, works through 13.52
   fw_status:
     "state=663-JB+KPATCH-via-13.02(pass=51) shares=13.00 (webkit+libkernel, PRIMITIVE-OK) " +
     "kernel_rvas=SAME-KERNEL-AS-13.02 (measured from kernel_1302.elf, 16/16 GO) " +
@@ -600,11 +600,12 @@ PS4["12.52"] = Object.assign({}, PS4["12.50"], {
   kpatch: "1250.bin",
 });
 
+
 PS4["14.00"] = Object.assign({}, PS4["13.52"], {
   alias_of: "13.52-webkit",
 
-  
-  
+  // Reported on screen on every run, so it names what actually runs: the
+  // kernel stage comes from afterglow, and the payload is picked by ?mode.
   fw_status:
     "state=14.00 " +
     "webkit=13.52-identical " +
@@ -652,6 +653,16 @@ PS4["14.02"] = Object.assign({}, PS4["14.00"], {
     "payload=official-hen1402_184.bin",
 });
 
+// 14.04 — kernel data offsets from yxbxO/ps4-hen@0c44032 (Add 14.04 support).
+// DUMP-VERIFIED 2026-12-04 against yxbxO/ps4-14.04-kernel-dump (42 MB flat binary,
+// sha256:02a24fef18c4993e0c5f1c5a22ea83114dab2d7fb32e7a0d63fce488d90f3563):
+//   - all 10 function prologues: PASS (push rbp / sub rsp confirmed)
+//   - all 8 hook sites: PASS (e8 CALL insns confirmed at patch points)
+//   - xfast_syscall 0x1c0: PASS (swapgs entry sequence confirmed)
+//   - prison0 / rootvnode / allproc: PASS (non-zero kernel pointers)
+//   - k_sysent: PASS (leading zeros are struct padding; ptr at +8 confirmed)
+// .text patch RVAs in afterglow-g.js are still CARRIED from 14.02 — those are
+// kpatch userland addresses (SceShellCore/SceShellUI), not in this kernel dump.
 PS4["14.04"] = Object.assign({}, PS4["14.02"], {
   fw_status:
     "state=14.04-ADDED " +
@@ -660,12 +671,12 @@ PS4["14.04"] = Object.assign({}, PS4["14.02"], {
     "func-prologues-10/10-PASS hook-sites-8/8-PASS xfast_syscall-CONFIRMED .text-patches-CARRIED-from-14.02-UNVERIFIED) " +
     "payload=official-hen1402_184.bin (placeholder; real 14.04 HEN needed)",
 
-  
-  
-  
-  
-  
-  
+  // libkernel syscall stub table — RVAs are byte-identical across
+  // 11.50 / 12.00 / 13.00 / 13.50 / 13.52 / 14.02 builds.
+  // Seeded here so the scanner doesn't have to find them past k_scan_stage1.
+  // If 14.04 moved any stub, the byte-guard in jb-g.js will catch it at run
+  // time (the read8 pattern check on the seeded address will fail and the
+  // scanner will fall back to the extended stage2 window).
   k_stubs: {
     3: 0x2c170,
     4: 0x2b8d0,
@@ -704,12 +715,12 @@ PS4["14.04"] = Object.assign({}, PS4["14.02"], {
     669: 0x2bdf0,
   },
 
-  
-  k_prison0:   0x0111fa18,  
-  k_rootvnode: 0x02136e90,  
-  k_sysent:    0x01102b70,  
+  // From yxbxO/ps4-hen commit 0c44032 kpayload/source/offsets/1404.c
+  k_prison0:   0x0111fa18,  // matches 14.02 exactly
+  k_rootvnode: 0x02136e90,  // matches 14.02 exactly
+  k_sysent:    0x01102b70,  // matches 14.02 exactly
 
-  
+  // HEN kpayload offsets (kernel data, from 1404.c)
   k1404_allproc:              0x01b28538,
   k1404_m_temp:               0x01520d00,
   k1404_sbl_driver_mapped:    0x02647350,
@@ -721,7 +732,7 @@ PS4["14.04"] = Object.assign({}, PS4["14.02"], {
   k1404_fpu_ctx:              0x026542c0,
   k1404_xfast_syscall:        0x000001c0,
 
-  
+  // HEN kpayload function offsets (from 1404.c)
   k1404_malloc:               0x00009520,
   k1404_free:                 0x000096e0,
   k1404_memcpy:               0x002bdac0,
@@ -743,7 +754,7 @@ PS4["14.04"] = Object.assign({}, PS4["14.02"], {
   k1404_sceSblACMgrGetPathId:  0x003b3bc0,
   k1404_sceSblServiceMailbox:  0x00630930,
 
-  
+  // fself — additional entries from 1404.c
   k1404_mini_syscore_self_binary:        0x0153d6c8,
   k1404_strstr:                          0x0021d390,
   k1404_sceSblAuthMgrSmIsLoadable2:      0x0063d7a0,
@@ -751,7 +762,7 @@ PS4["14.04"] = Object.assign({}, PS4["14.02"], {
   k1404_sceSblAuthMgrSmStart:            0x0063eb70,
   k1404_sceSblAuthMgrVerifyHeader:       0x0063d800,
 
-  
+  // fpkg
   k1404_RsaesPkcs1v15Dec2048CRT:         0x0021c340,
   k1404_Sha256Hmac:                      0x001f9470,
   k1404_AesCbcCfb128Encrypt:            0x00341b80,
@@ -763,7 +774,7 @@ PS4["14.04"] = Object.assign({}, PS4["14.02"], {
   k1404_sceSblKeymgrCleartKey:           0x0062c340,
   k1404_sceSblKeymgrSmCallfunc:          0x0062bbd0,
 
-  
+  // fself hooks
   k1404_hook_sceSblACMgrGetPathId:       0x00642fbc,
   k1404_hook_sceSblAuthMgrIsLoadable2:   0x0064310e,
   k1404_hook_sceSblAuthMgrVerifyHeader1: 0x006438a6,
@@ -771,7 +782,7 @@ PS4["14.04"] = Object.assign({}, PS4["14.02"], {
   k1404_hook_sceSblAuthMgrSmLoadSelfSeg: 0x00640fbd,
   k1404_hook_sceSblAuthMgrSmLoadSelfBlk: 0x00641bf8,
 
-  
+  // fpkg hooks
   k1404_hook_sceSblKeymgrSetKeyStorage:  0x006257b5,
   k1404_hook_sceSblKeymgrInvalidateKey:  0x0062d1bd,
   k1404_hook_npdrm_decrypt_isolated_rif: 0x0064d510,
@@ -779,14 +790,14 @@ PS4["14.04"] = Object.assign({}, PS4["14.02"], {
   k1404_hook_mountpfs_setkeys1:          0x006a3e39,
   k1404_hook_mountpfs_setkeys2:          0x006a406a,
 
-  
+  // SceShellUI patches
   k1404_patch_sblRcMgrIsAllowDebugMenu:  0x0001d100,
   k1404_patch_sblRcMgrIsStoreMode:       0x0001d460,
   k1404_patch_CreateUserForIDU:          0x0018b3b0,
   k1404_patch_remote_play_menu:          0x00ec8be2,
 
-  
-  
+  // SceShellCore patches
+  // SceRemotePlay_patch1/2 and check_disc_root_param_patch = 0xDEADC0DE in commit — not usable
   k1404_patch_app_installer:             0x001389a0,
   k1404_patch_check_system_version:      0x003ca3a7,
   k1404_patch_check_title_system_update: 0x003cd5f0,
@@ -807,7 +818,7 @@ PS4["14.04"] = Object.assign({}, PS4["14.02"], {
   k1404_patch_debug_trophies:            0x0074d5e9,
   k1404_patch_disable_screenshot:        0x000d2216,
 
-  
+  // proc struct offsets
   k1404_proc_p_comm_offset:              0x00000454,
   k1404_proc_path_offset:                0x00000474,
 });

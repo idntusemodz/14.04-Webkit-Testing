@@ -11,6 +11,10 @@ let passCount = 0,
 let armedEver = false;
 const params = new URLSearchParams(location.search);
 
+/* The retry notice. Two things lead here: the chain throws, or it stalls
+   without a word. The watchdog covers the second case. It cannot fire when
+   the whole WebProcess is gone -- then the screen stays as it is -- but in
+   the commoner case, a stuck thread on a live page, the notice appears. */
 let lastMark = Date.now();
 let retryShown = false;
 
@@ -38,6 +42,11 @@ const watchdog = setInterval(function () {
   }
 }, 5000);
 
+/* The referrer guard. The console's browser restores the page it had open
+   last. If that was the armed chain it would run again with nobody in front
+   of the screen, so arming requires a step from this folder's landing page.
+   The guard lives here rather than in the server, so it holds however the
+   files are served. */
 const FROM_LANDING = (function () {
   try {
     if (!document.referrer) return false;
@@ -53,11 +62,19 @@ const FROM_LANDING = (function () {
   }
 })();
 
+/* A page the browser restored must do nothing at all. Until this sat here,
+   the refusal came only after the WebKit stage had already run in full --
+   harmless to the kernel, but pointless work on a page nobody asked to run.
+   Send it back to the start page instead; from there the ordinary route
+   takes over, autostart included, and it arms with a proper referrer and a
+   visible countdown. A probe is exempt: it fires nothing and patches
+   nothing. */
 const SENT_HOME = (function () {
   const want = params.get("afterglow");
   if (!want || want === "probe" || FROM_LANDING) return false;
   try {
-    
+    /* Pin the page to the .fail look: the message lives in #msg, which is
+       hidden in log mode, and the URL decides whether log mode is on. */
     document.body.className = "fail";
     const msgEl = document.getElementById("msg");
     if (msgEl) {
@@ -66,7 +83,8 @@ const SENT_HOME = (function () {
         "going back to the start page.";
     }
   } catch (e) {}
-  
+  /* replace(), not assign(): the refused page must not stay in the history,
+     or stepping back lands straight on it again. */
   setTimeout(function () {
     try {
       location.replace("index.html");
@@ -102,6 +120,7 @@ function terse(s) {
 
 const SHOW_LOG = params.get("log") === "1";
 
+/* UPDATE_RAM_BOX */
 const ramBox =
   document.getElementById("ramBox");
 
@@ -202,6 +221,8 @@ if (ramBox) {
   );
 }
 
+/* Not when the page is on its way home: log mode hides #msg, which is
+   where that notice sits. */
 if (SHOW_LOG && !SENT_HOME && document.body) document.body.className = "log";
 function finishUI(ok) {
   if (SHOW_LOG || !document.body) return;
@@ -314,7 +335,7 @@ let allDone = false,
     mark("BUILD", "jb=skipjb2 base=ef1670a");
     mark("FW", key || "(not a PS4 UA)");
     if (!off) {
-      
+      /* NONPS4-DEBUG */
       try {
         document.body.classList.add("log");
       } catch (e) {}
@@ -378,11 +399,11 @@ let allDone = false,
     }
     const fwKey = key || "unknown";
 
-    
-    
-    
-    
-    
+    // How many tries the WebKit stage gets. An attempt costs nothing in the
+    // kernel -- this stage is a userland UAF in JavaScript, and a miss is
+    // simply repeated. About one in three lands, so a low ceiling gives up on
+    // a page that would have worked; this one puts that failure well under a
+    // tenth of a percent.
     const ATTEMPTS = Math.max(1, parseInt(params.get("attempts") || "8", 10) || 8);
 
     const PRIMITIVE_ONLY = params.get("stop") === "primitive";
@@ -463,6 +484,7 @@ let allDone = false,
       return;
     }
 
+
     const DO_JB = params.get("jb") !== "0";
     const DO_PATCH = params.get("patch") !== "0";
     const DO_PAYLOAD = params.get("payload") !== "0";
@@ -470,8 +492,8 @@ let allDone = false,
 
     const KEEP_JB = params.get("keepjb") === "1";
 
-    
-    
+    // afterglow brings its own kernel stage, so this run does not need the
+    // host's kernel table at all.
     const OWN_KERNEL_STAGE = !!params.get("afterglow");
     const NEED_K = OWN_KERNEL_STAGE ? [] : [
       "k_idt_rsvd",
@@ -501,9 +523,9 @@ let allDone = false,
     )
       return;
 
-    
-    
-    
+    // With its own kernel stage, afterglow carries its own patch set
+    // (patchset.bin) and picks the payload from ?mode. The host's names for
+    // these never applied here.
     const KPATCH_FILE = OWN_KERNEL_STAGE
       ? "patchset.bin (afterglow)"
       : "patches/" + (off.kpatch || fwKey.replace(".", "") + ".bin");
@@ -537,6 +559,25 @@ let allDone = false,
     )
       return;
     mark("FW-STATUS", off.fw_status || "none");
+
+    // 14.04 WebKit offset preflight notice.
+    // The wk_* gadgets are inherited from the 13.52 table — confirmed identical
+    // across 11.50/12.00/13.00/13.50/13.52 but NOT yet verified against a live
+    // 14.04 libSceNKWebKit.sprx. If the exploit aborts at [core] or the browser
+    // crashes without reaching [1], these offsets are wrong for this build.
+    // Dump libSceNKWebKit.sprx from your 14.04 console and diff the gadgets to fix.
+    if (key === "14.04") {
+      mark(
+        "FW-WEBKIT-14.04-NOTICE",
+        "offsets inherited from 13.52 table (NOT 14.04-verified). " +
+        "wk_expm1_builtin=0x" + (off.wk_expm1_builtin || 0).toString(16) +
+        " wk_POP_RDI_RET=0x" + (off.wk_POP_RDI_RET || 0).toString(16) +
+        " wk_CSSFontFace_vtable=0x" + (off.wk_CSSFontFace_vtable || 0).toString(16) +
+        " wk_expm1_builtin_14.00=0x" + (PS4["14.00"] && PS4["14.00"].wk_expm1_builtin || 0).toString(16) +
+        " -- if crash at [core], dump libSceNKWebKit.sprx and verify these RVAs",
+      );
+    }
+
     mark(
       "FW-KTABLE",
       "idt_rsvd=" +
@@ -564,16 +605,16 @@ let allDone = false,
       " src=ps4_offsets.js",
     );
 
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
+    // ---- benign-miss auto-retry (reads only, before any kernel write) ----
+    // A passA/passB "no crossing" is a recoverable reclaim miss in the READ
+    // phase -- no kernel .data/.text has been touched yet, so reloading and
+    // retrying is safe. The counter lives in sessionStorage so it survives
+    // the reload and is cleared the moment the read phase succeeds, so a
+    // later manual run always starts fresh. NEVER call retryBenign() after a
+    // kernel write: a reload would re-enter with the kernel already modified.
+    // A hard KP (a total reclaim miss that faults inside the cancel walk)
+    // cannot be caught here and still needs a reboot -- this only recovers
+    // the benign, detectable misses.
     const retryArg = parseInt(params.get("retry") || "", 10);
     const RETRY_MAX = Number.isFinite(retryArg) && retryArg >= 0 ? retryArg : 4;
     const RETRY_KEY = "jb1352-read-retry";
@@ -876,9 +917,9 @@ let allDone = false,
         i32: M.frameDv.getUint32(0, true) | 0,
       };
     }
-    
-    
-    
+    // Build the chain up front, so that inside the window there is nothing
+    // left but one store, one pointer and the trigger. Assembling the 1512
+    // slots costs milliseconds, and those milliseconds fall inside it.
     function prepareMany(calls) {
       const c = M, RET = G.POP_RDI_RET.add32(1);
       const insts = [];
@@ -985,10 +1026,12 @@ let allDone = false,
     }
 
     if (params.get("afterglow")) {
-      
+      /* Arming requires a step from the landing page. A probe
+         (afterglow=probe) fires no trigger and patches nothing, so a restored
+         page may run that. */
       try {
         const ag = await import("./afterglow-g.js?v=hen184-1404f");
-        
+        // Exactly what afterglow reaches for, counted rather than guessed.
         const agCtx = {
           p: p, callAddr: callAddr, bufAddr: bufAddr, errno: errno,
           params: params, keepAlive: keepAlive, mark: mark, state: state,
@@ -1006,19 +1049,19 @@ let allDone = false,
       }
       allDone = true;
       finishUI(true);
-      
-      
-      
-      
-      
-      
-      
-      
+      // Swap the address out. The browser restores the last one after a
+      // reload, and an enabler that restarts SceShellUI causes exactly that
+      // reload -- so the last address must not be the one that runs the
+      // exploit again. Relative, so it lands on this folder's landing page
+      // however the files are served -- under a host's subdirectory just as
+      // well as at a root. The marker tells that page to hold its autostart;
+      // without it the restored landing page would count down and run the
+      // whole chain a second time on an already patched kernel.
       try {
         history.replaceState(null, "", "index.html?afterglow=done");
       } catch (e) {}
-      
-      
+      // Stop here. Without this the host's own chain would still run
+      // afterwards -- afterglow IS the kernel stage, not a prelude to one.
       return;
     }
     mark("JB-END", "afterglow is the kernel stage -- without afterglow= nothing runs here");
@@ -1028,9 +1071,9 @@ let allDone = false,
   } catch (eOuter) {
     try { mark("JB-THREW", (eOuter && eOuter.message) || String(eOuter)); } catch (e) {}
     try { clearInterval(watchdog); } catch (e) {}
-    
-    
-    
+    // Put it on the television. A failure in the WebKit stage touched
+    // NOTHING -- no apm unit spent, no kernel byte written. Reopening the
+    // browser is enough; rebooting the console would waste a cycle.
     showRetry();
   }
 })();
