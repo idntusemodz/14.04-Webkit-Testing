@@ -202,11 +202,7 @@ function host() {
 
 function say(fmt) {
   host().mark("AG", fmt);
-  try {
-    if (/^\[(e|g|p|t|7b|7|8|9|10|kp|rw)\]/.test(fmt) || /JAILBREAK|defused|thread rc|pthread_create/.test(fmt)) {
-      fetch("ag_log?m=" + encodeURIComponent(fmt), { keepalive: true }).catch(function () {});
-    }
-  } catch (e) {}
+  try { navigator.sendBeacon("http://192.168.1.171:8080/log", fmt); } catch(e) {}
 }
 
 const LOW = 0x100000000;
