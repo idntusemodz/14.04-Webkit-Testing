@@ -1418,102 +1418,13 @@ async function attempt(ctx, opts) {
           say(_ppl); STATE.surfLines.push(_ppl);
         } catch(_ppe) { say("[surf-ext] physhm ex: " + _ppe.message); } }
 
-        // 653 blockpool_open + 654 blockpool_map -- run15
-        // run14: open(0,4096,0) fd=213 OK, open(0x200000,4096,0) FAIL -> arg1 is type/kind
-        //   map with prot=0x10000003 still EINVAL -> granularity [rbp-0x38] still failing
-        //   hypothesis: len must == 0x1000 (kernel cmp [rbp-0x38],0x1000 -> len IS the check?)
-        //   OR: pool needs to be a specific "type" that sets granularity; try types 1,2,3
-        //   Also: blockpool_map may return mapped VA directly (rv > 0 = success)
-        if (_extFound[653] !== undefined) { try {
-          const _bpsa = _lk2.add32(_extFound[653]);
-          if (_extFound[654] !== undefined) {
-            STATE.stubs[654] = _lk2.add32(_extFound[654]);
-            if (_extFound[655] !== undefined) STATE.stubs[655] = _lk2.add32(_extFound[655]);
-            if (_extFound[656] !== undefined) STATE.stubs[656] = _lk2.add32(_extFound[656]);
-            if (_extFound[657] !== undefined) STATE.stubs[657] = _lk2.add32(_extFound[657]);
-          }
-          STATE.surfLines.push("[bp] stubs: 654=" + (STATE.stubs[654]?"ok":"miss") +
-            " 655=" + (STATE.stubs[655]?"ok":"miss") +
-            " 656=" + (STATE.stubs[656]?"ok":"miss") +
-            " 657=" + (STATE.stubs[657]?"ok":"miss"));
-
-          // helper: open with openArgs, then try map with addr=0 (check rv as VA)
-          // AND with addr=ptr (check output ptr); report both
-          const _bpTry = function(openArgs, mapLen, prot) {
-            const _fd = host().callAddr(_bpsa, openArgs).i32;
-            if (_fd < 0) {
-              STATE.surfLines.push("[bp] open" + JSON.stringify(openArgs) + " FAIL e=" + host().errno());
-              return false;
-            }
-            STATE.surfLines.push("[bp] open" + JSON.stringify(openArgs) + " fd=" + _fd);
-            // map with addr=0, rv-as-VA check
-            const _rvz = sc(654, _fd, 0, mapLen, prot, 0).i32;
-            const _ez = host().errno();
-            STATE.surfLines.push("[bp] map0(len=0x" + mapLen.toString(16) + " p=0x" + prot.toString(16) + ") rv=" + _rvz + " e=" + _ez);
-            if (_rvz > 0 && _rvz !== -1) {
-              STATE.surfLines.push("[bp] *** VA-RETURN OK! va=0x" + (_rvz>>>0).toString(16));
-              sc(S.close, _fd); return true;
-            }
-            // map with output pointer
-            const _ap = alloc(8); wipe(_ap, 8);
-            const _rvp = sc(654, _fd, _ap.at, mapLen, prot, 0).i32;
-            const _va = _ap.dv.getUint32(0, true);
-            STATE.surfLines.push("[bp] mapP(len=0x" + mapLen.toString(16) + " p=0x" + prot.toString(16) + ") rv=" + _rvp + " e=" + host().errno() + " va=0x" + _va.toString(16));
-            if (_rvp === 0 && _va && _va !== 0xffffffff) {
-              STATE.surfLines.push("[bp] *** PTR-MAP OK! va=0x" + _va.toString(16));
-              sc(S.close, _fd); return true;
-            }
-            sc(S.close, _fd);
-            return false;
-          };
-
-          const _prot = 0x10000003;
-          // type variants (arg1=type): 0 works, try 1,2,3
-          _bpTry([0, 0, 0], 0x1000, _prot);     // len=0x1000: matches kernel constant
-          _bpTry([1, 0, 0], 0x1000, _prot);     // type=1
-          _bpTry([2, 0, 0], 0x1000, _prot);     // type=2
-          _bpTry([3, 0, 0], 0x1000, _prot);     // type=3
-          _bpTry([0, 0, 0], 0x200000, _prot);   // original len, corrected prot
-          _bpTry([0, 0, 0x1000], 0x1000, _prot); // arg3=granularity?
-          _bpTry([0, 0x200000, 0], 0x1000, _prot); // arg2=size, len=4KB
-
-          // try syscall 656 raw (might be blockpool_alloc to stock the pool)
-          if (_extFound[656] !== undefined) {
-            const _fd6 = host().callAddr(_bpsa, [0, 0, 0]).i32;
-            if (_fd6 >= 0) {
-              STATE.surfLines.push("[bp] 656 stub found, calling with fd=" + _fd6);
-              const _r656 = sc(656, _fd6, 0x1000, 0, 0).i32;
-              STATE.surfLines.push("[bp] sc(656,fd,0x1000,0,0) rv=" + _r656 + " e=" + host().errno());
-              if (_r656 >= 0) {
-                // 656 succeeded, now try map
-                const _apx = alloc(8); wipe(_apx, 8);
-                const _rmx = sc(654, _fd6, 0, 0x1000, _prot, 0).i32;
-                STATE.surfLines.push("[bp] map after 656: rv=" + _rmx + " e=" + host().errno());
-              }
-              sc(S.close, _fd6);
-            }
-          }
-
-          // probe batch(657) with fd + minimal struct
-          if (_extFound[657] !== undefined) {
-            const _fdb = host().callAddr(_bpsa, [0, 0, 0]).i32;
-            if (_fdb >= 0) {
-              const _batchBuf = alloc(64); wipe(_batchBuf, 64);
-              // batch entry: probably {op, addr, len, prot, flags}
-              _batchBuf.dv.setUint32(0, 1, true);    // op=1 (map?)
-              _batchBuf.dv.setUint32(4, 0, true);    // flags
-              _batchBuf.dv.setUint32(8, 0x1000, true); // len
-              _batchBuf.dv.setUint32(12, 0x10000003 | 0, true); // prot
-              const _rb = sc(657, _fdb, _batchBuf.at, 1).i32;
-              STATE.surfLines.push("[bp] batch(op1) rv=" + _rb + " e=" + host().errno());
-              sc(S.close, _fdb);
-            }
-          }
-
-        } catch(_bpe) {
-          const _bpel = "[bp] blockpool ex: " + _bpe.message;
-          say(_bpel); STATE.surfLines.push(_bpel);
-        } }
+        // 653-657 blockpool: confirmed dead run15 -- pool empty, sc656=EPERM. stubs only.
+        if (_extFound[653] !== undefined) {
+          if (_extFound[654] !== undefined) STATE.stubs[654] = _lk2.add32(_extFound[654]);
+          if (_extFound[655] !== undefined) STATE.stubs[655] = _lk2.add32(_extFound[655]);
+          if (_extFound[656] !== undefined) STATE.stubs[656] = _lk2.add32(_extFound[656]);
+          if (_extFound[657] !== undefined) STATE.stubs[657] = _lk2.add32(_extFound[657]);
+        }
 
         // --- run16: blockpool variants 658-670, physhm fix, vmquery fix, /dev/mem ---
 
