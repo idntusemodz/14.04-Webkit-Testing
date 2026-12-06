@@ -105,7 +105,7 @@ const HX_MEM =
 
 const CARRIER_CAP = HX_MEM ? HX_MEM.slots : 12000000;
 
-let CARRIER_SLOTS = Math.min(CARRIER_CAP, 400000);
+let CARRIER_SLOTS = Math.min(CARRIER_CAP, _g("slots", 400000));
 let CARRIER_BYTES = CARRIER_SLOTS * 8;
 
 const CARRIER_MAX = 9000000; 
