@@ -1338,7 +1338,7 @@ async function attempt(ctx, opts) {
       const _lk2 = host().libkernelBase;
       if (_lk2) {
         const _ext_limit = 0x40000; // 256 KB
-        const _ext_probes = [533, 622, 629, 653, 547];
+        const _ext_probes = [533, 622, 629, 653, 654, 655, 657, 547];
         const _extFound = {};
         for (let _o = 0; _o < _ext_limit; _o += 4) {
           const _q = _sp2.read8(_lk2.add32(_o));
@@ -1418,58 +1418,67 @@ async function attempt(ctx, opts) {
           say(_ppl); STATE.surfLines.push(_ppl);
         } catch(_ppe) { say("[surf-ext] physhm ex: " + _ppe.message); } }
 
-        // 653 blockpool_open — Sony DMEM pool — run9: returned fd=210 (valid fd!)
-        // run10: probe ioctl+mmap before closing
+        // 653 blockpool_open + 654 blockpool_map — run11: call blockpool_map with the fd
+        // ioctls return ENOTTY (no ioctl handler) — blockpool uses dedicated syscalls
         if (_extFound[653] !== undefined) { try {
           const _bpsa = _lk2.add32(_extFound[653]);
           const _bpr = host().callAddr(_bpsa, [0, 0, 0]).i32;
-          const _bpl = "[surf-ext] blockpool(653) rv=" + _bpr + " e=" + host().errno();
+          const _bpl = "[bp] blockpool_open fd=" + _bpr + " e=" + host().errno();
           say(_bpl); STATE.surfLines.push(_bpl);
           if (_bpr >= 0) {
-            // FIONBIO — universal ioctl, tests if ioctls are sandbox-gated on this fd
-            const _bpfb = alloc(4); _bpfb.dv.setInt32(0, 1, true);
-            const _bpfi = sc(S.ioctl, _bpr, 0x8004667e, _bpfb.at).i32;
-            const _bpfil = "[bp] FIONBIO rv=" + _bpfi + " e=" + host().errno();
-            say(_bpfil); STATE.surfLines.push(_bpfil);
-
-            // DIRECT_MEMORY_QUERY 0xc010a406 — struct { paddr:i64, flags:i32, _pad:i32 } 16 bytes
-            const _bpqs = alloc(16); wipe(_bpqs, 16);
-            const _bpqi = sc(S.ioctl, _bpr, 0xc010a406, _bpqs.at).i32;
-            const _bpql = "[bp] DMEM_QUERY rv=" + _bpqi + " e=" + host().errno();
-            say(_bpql); STATE.surfLines.push(_bpql);
-
-            // DIRECT_MEMORY_GET_AVAILABLE 0x40102435 — 2 i64 out params (avail + total)
-            const _bpas = alloc(16); wipe(_bpas, 16);
-            const _bpai = sc(S.ioctl, _bpr, 0x40102435, _bpas.at).i32;
-            const _bpal = "[bp] DMEM_GET_AVAIL rv=" + _bpai + " e=" + host().errno();
-            say(_bpal); STATE.surfLines.push(_bpal);
-            if (_bpai === 0) {
-              const _avlo = _bpas.dv.getUint32(0, true);
-              const _avhi = _bpas.dv.getUint32(4, true);
-              const _tlo  = _bpas.dv.getUint32(8, true);
-              const _thi  = _bpas.dv.getUint32(12, true);
-              const _avl2 = "[bp] avail=0x" + _avhi.toString(16) + _avlo.toString(16).padStart(8,'0')
-                          + " total=0x" + _thi.toString(16) + _tlo.toString(16).padStart(8,'0');
-              say(_avl2); STATE.surfLines.push(_avl2);
-            }
-
-            // mmap PROT_NONE MAP_SHARED — does the fd support mmap at all?
-            const _bpmm0 = sc(S.mmap, 0, 0x200000, 0, 1, _bpr, 0);
-            const _bpml0 = "[bp] mmap(PROT_NONE,size=2MB) lo=0x" + (_bpmm0.lo >>> 0).toString(16) + " e=" + host().errno();
-            say(_bpml0); STATE.surfLines.push(_bpml0);
-            if ((_bpmm0.lo >>> 0) !== 0xffffffff) {
-              // got a mapping — try to read the first 8 bytes
+            // layout A: sc(654, fd, addrPtr, len, prot, flags)
+            // sceKernelMapFlexibleMemory-style: addr is an in/out pointer
+            const _bpAddrA = alloc(8); wipe(_bpAddrA, 8); // *addr = 0 (kernel picks VA)
+            const _bpmA = sc(654, _bpr, _bpAddrA.at, 0x200000, 3, 0).i32;
+            const _bpmAva = _bpAddrA.dv.getUint32(0, true);
+            const _bpmlA = "[bp] blockpool_map(654) layoutA rv=" + _bpmA + " e=" + host().errno() + " va=0x" + _bpmAva.toString(16);
+            say(_bpmlA); STATE.surfLines.push(_bpmlA);
+            if (_bpmA === 0 && _bpmAva !== 0) {
+              const _bprlA = "[bp] *** MAP OK va=0x" + _bpmAva.toString(16) + " — reading first 8 bytes";
+              say(_bprlA); STATE.surfLines.push(_bprlA);
               try {
-                const _bprd = host().p.read8(_bpmm0);
-                const _bprl = "[bp] mmap-read[0] lo=0x" + _bprd.low.toString(16) + " hi=0x" + (_bprd.hi >>> 0).toString(16);
-                say(_bprl); STATE.surfLines.push(_bprl);
-              } catch(_bpre) { say("[bp] mmap-read ex: " + _bpre.message); }
+                const _bprd = host().p.read8(_bpAddrA);
+                say("[bp] read[0] 0x" + _bprd.low.toString(16)); 
+                STATE.surfLines.push("[bp] read[0] 0x" + _bprd.low.toString(16));
+              } catch(_e) {}
             }
 
-            // mmap PROT_READ MAP_SHARED
-            const _bpmm1 = sc(S.mmap, 0, 0x200000, 1, 1, _bpr, 0);
-            const _bpml1 = "[bp] mmap(PROT_READ,size=2MB) lo=0x" + (_bpmm1.lo >>> 0).toString(16) + " e=" + host().errno();
-            say(_bpml1); STATE.surfLines.push(_bpml1);
+            // layout B: sc(654, fd, addrHint, len, prot, flags) — addr as value not ptr
+            const _bpmB = sc(654, _bpr, 0, 0x200000, 3, 0).i32;
+            const _bpmlB = "[bp] blockpool_map(654) layoutB rv=" + _bpmB + " e=" + host().errno();
+            say(_bpmlB); STATE.surfLines.push(_bpmlB);
+            if (_bpmB > 0) {
+              const _bprlB = "[bp] *** MAP-B OK va=0x" + _bpmB.toString(16);
+              say(_bprlB); STATE.surfLines.push(_bprlB);
+            }
+
+            // layout C: sc(654, fd, addrHint, len, prot, align, flags) — with alignment
+            const _bpmC = sc(654, _bpr, 0, 0x200000, 3, 0x200000, 0).i32;
+            const _bpmlC = "[bp] blockpool_map(654) layoutC rv=" + _bpmC + " e=" + host().errno();
+            say(_bpmlC); STATE.surfLines.push(_bpmlC);
+
+            // layout D: sc(654, addrPtr, len, prot, flags) — maybe fd is implicit/not an arg
+            const _bpAddrD = alloc(8); wipe(_bpAddrD, 8);
+            const _bpmD = sc(654, _bpAddrD.at, 0x200000, 3, 0).i32;
+            const _bpmDva = _bpAddrD.dv.getUint32(0, true);
+            const _bpmlD = "[bp] blockpool_map(654) layoutD(noFd) rv=" + _bpmD + " e=" + host().errno() + " va=0x" + _bpmDva.toString(16);
+            say(_bpmlD); STATE.surfLines.push(_bpmlD);
+
+            // also try stub if found
+            if (_extFound[654] !== undefined) {
+              const _bpmsa = _lk2.add32(_extFound[654]);
+              const _bpAddrS = alloc(8); wipe(_bpAddrS, 8);
+              const _bpmS = host().callAddr(_bpmsa, [_bpr, _bpAddrS.at, 0x200000, 3, 0]).i32;
+              const _bpmSva = _bpAddrS.dv.getUint32(0, true);
+              const _bpmlS = "[bp] blockpool_map(654) stub rv=" + _bpmS + " e=" + host().errno() + " va=0x" + _bpmSva.toString(16);
+              say(_bpmlS); STATE.surfLines.push(_bpmlS);
+            }
+
+            // blockpool_unmap(655) — unmap a region (needs valid va from map)
+            if (_extFound[655] !== undefined) {
+              const _bpulS = "[bp] blockpool_unmap(655) stub found at 0x" + _extFound[655].toString(16);
+              say(_bpulS); STATE.surfLines.push(_bpulS);
+            }
 
             sc(S.close, _bpr);
           }
