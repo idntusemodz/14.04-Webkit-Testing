@@ -1205,22 +1205,27 @@ async function attempt(ctx, opts) {
           if (_fc === _probeNums.length) break;
         }
       }
-      say("[surf] stub-scan done: " + _probeNums.map(function(n){
+      const _scanSummary = "[surf] stub-scan done: " + _probeNums.map(function(n){
         return n + "=" + (_probeStubs[n] ? "found" : "missing");
-      }).join(" "));
+      }).join(" ");
+      say(_scanSummary);
+      STATE.surfLines = [_scanSummary];
 
       // jitshm_create(533): RWX allocator. fd>=0 means shellcode without UAF.
       if (_probeStubs[533]) { try {
         const _jname = cstr("jit0");
         let _jfd = host().callAddr(_probeStubs[533], [_jname.at, 0x10000, 0]).i32;
-        say("[surf] jitshm_create(533) name='jit0' fd=" + _jfd + " e=" + host().errno());
+        const _jLine1 = "[surf] jitshm_create(533) name='jit0' fd=" + _jfd + " e=" + host().errno();
+        say(_jLine1); if (STATE.surfLines) STATE.surfLines.push(_jLine1);
         if (_jfd < 0) {
           _jfd = host().callAddr(_probeStubs[533], [0, 0x10000, 0]).i32;
-          say("[surf] jitshm_create(533) name=NULL fd=" + _jfd + " e=" + host().errno());
+          const _jLine2 = "[surf] jitshm_create(533) name=NULL fd=" + _jfd + " e=" + host().errno();
+          say(_jLine2); if (STATE.surfLines) STATE.surfLines.push(_jLine2);
         }
         if (_jfd >= 0) {
           const _jm = sc(S.mmap, 0, 0x10000, 7, 1, _jfd, 0);
-          say("[surf] jitshm mmap va=0x" + (_jm.lo >>> 0).toString(16) + " e=" + host().errno());
+          const _jLine3 = "[surf] jitshm mmap va=0x" + (_jm.lo >>> 0).toString(16) + " e=" + host().errno();
+          say(_jLine3); if (STATE.surfLines) STATE.surfLines.push(_jLine3);
           sc(S.close, _jfd);
         }
       } catch(e) { say("[surf] jitshm ex: " + e.message); } }
@@ -2083,7 +2088,14 @@ export async function runAfterglow(ctx, opts) {
     const r = await attempt(ctx, opts);
     if (r) return r;
     if (!STATE.retry) return false;
-    if (n === max) { say("gave up after " + n + " attempts"); return false; }
+    if (n === max) {
+      say("gave up after " + n + " attempts");
+      if (STATE.surfLines && STATE.surfLines.length) {
+        say("[surf-recap]");
+        for (var _si = 0; _si < STATE.surfLines.length; _si++) say(STATE.surfLines[_si]);
+      }
+      return false;
+    }
     say("attempt " + n + " fell short -- going again");
     await new Promise(function (ok) { setTimeout(ok, 400); });
   }
