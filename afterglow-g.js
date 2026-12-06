@@ -1097,7 +1097,7 @@ async function attempt(ctx, opts) {
   }
   // fw-aware preflight: try hen1404.bin on 14.04 hw, fall back to hen1402_184.bin
   const henBin = is1404 ? "hen1404.bin" : "hen1402_184.bin";
-  say("[preflight] fetching " + henBin + " from server ...");`r`n  let preflightHen = await fetchBytes(henBin, "preflight");
+  let preflightHen = await fetchBytes(henBin, "preflight");
   if (is1404 && (!preflightHen || !preflightHen.length)) {
     say("[preflight] hen1404.bin not found, falling back to hen1402_184.bin on 14.04 hw");
     preflightHen = await fetchBytes("hen1402_184.bin", "preflight");
