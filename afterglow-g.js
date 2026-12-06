@@ -1188,7 +1188,7 @@ async function attempt(ctx, opts) {
       const _probeNums = [533, 622, 629, 653, 547];
       const _probeStubs = {};
       if (_lk) {
-        const _limit = 0x100000; // 1 MB; libkernel is well under this
+        const _limit = 0x8000; // 32 KB; seedStubs covers ~10 KB; plenty of margin
         for (let _o = 0; _o < _limit; _o += 16) {
           const _q = _sp.read8(_lk.add32(_o));
           if ((_q.low & 0x00ffffff) !== 0xc0c748) continue;
@@ -1200,6 +1200,9 @@ async function attempt(ctx, opts) {
               STATE.stubs[_n] = _lk.add32(_o);
             }
           }
+          // early exit once all probe stubs found
+          let _fc = 0; for (let _pi = 0; _pi < _probeNums.length; _pi++) { if (_probeStubs[_probeNums[_pi]]) _fc++; }
+          if (_fc === _probeNums.length) break;
         }
       }
       say("[surf] stub-scan done: " + _probeNums.map(function(n){
