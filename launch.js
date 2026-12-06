@@ -2,7 +2,7 @@
   "use strict";
 
   const COUNTDOWN_SEC = 0; 
-  const DEST = "launch.html?v=hen184-run29&log=1&afterglow=run&mode=kpstep&g=drain:16&g=drainsz:0x4000&g=slots:8700000&g=slab:0x200000&g=guard:0x50000&g=sep:0x10000&g=early:0x70000&g=pred:0x50000&g=final:0x40000#fw1404";
+  const DEST = "launch.html?v=hen184-run30&log=1&afterglow=run&mode=kpstep&g=drain:16&g=drainsz:0x4000&g=slots:8700000&g=slab:0x200000&g=guard:0x50000&g=sep:0x10000&g=early:0x70000&g=pred:0x50000&g=final:0x40000#fw1404";
 
   const countEl = document.getElementById("count"); 
   const content = document.querySelector(".content");

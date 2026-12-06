@@ -805,9 +805,9 @@ function buildAndStoreGraph() {
   emit("SSV-BUILD", `k=${K}-n=${DRAIN_COUNT}`);
   fillerGraph = new Array(0xfffd);
   let pos = 0;
-  const huge = 1n << 40n;
+  // BigInt removed: PS4 14.04 structured clone throws on deserialize. Plain object has same heap footprint.
   for (let b = 0; b < FILLER_BIGINTS; ++b)
-    fillerGraph[pos++] = huge + BigInt(b);
+    fillerGraph[pos++] = { __f: b };
   for (let o = 0; o < FILLER_OBJECTS; ++o) fillerGraph[pos++] = {};
 
   outerGraph = new Array(CONTROL_INDEX + 1);
