@@ -73,7 +73,9 @@ const GADGETS = {
 const HOST = { page: 0x130000, free: 0x130730, last: 0x131000 };
 
 const TUNE = {
-  sprays: 192,
+  // run19: sprays 192→96 to halve kernel spray (~137MB→~68MB).
+  // 137MB pinned = OOM on any post-primitive allocation. Host reads window.TUNE.
+  sprays: 96,
   object: 128,
   window: 0x4000,
   entries: 420,
