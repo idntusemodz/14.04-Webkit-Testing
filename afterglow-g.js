@@ -2091,6 +2091,7 @@ export async function runAfterglow(ctx, opts) {
       if (STATE.surfLines && STATE.surfLines.length) {
         say("[surf-recap]");
         for (var _si = 0; _si < STATE.surfLines.length; _si++) say(STATE.surfLines[_si]);
+        try { document.title = "SURF: " + STATE.surfLines.join(" | "); } catch(e) {}
       }
       return false;
     }
