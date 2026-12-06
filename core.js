@@ -908,7 +908,10 @@ function loadHistoryCritical() {
     result = history.state;
     compositionLength = result.length;
 
-    if (compositionLength !== EXPECTED_LENGTH) {
+    // Accept any length that's clearly corrupted (>uncorrupted 0x10000).
+    // EXPECTED_LENGTH=0x50001 is 13.52-specific; 14.04 heap gives a different ptr prefix.
+    emit("LENGTH-CHECK", `actual=${compositionLength}-expected=${EXPECTED_LENGTH}`);
+    if (compositionLength <= (CONTROL_INDEX + 1)) {
       result[DUPLICATE_INDEX] = undefined;
       result = null;
       clearPredecessor();
@@ -1499,7 +1502,7 @@ function reportComposition() {
     nativeExecutableHeaderOK &&
     pointersRepeated &&
     restoreObserved &&
-    compositionLength === EXPECTED_LENGTH &&
+    compositionLength > (CONTROL_INDEX + 1) &&
     liveCandidate !== null;
 
   if (!leakPass) {
