@@ -1231,6 +1231,7 @@ function runGroomAndLoad() {
     slab = null;
 
     const butterflyHole1 = buffer(BUTTERFLY_HOLE_SIZE);
+    const separator2 = buffer(SEPARATOR_SIZE); // block bfly1+bfly2 coalescing
     const butterflyHole2 = buffer(BUTTERFLY_HOLE_SIZE);
     const separator = buffer(SEPARATOR_SIZE);
     const earlyHole = buffer(EARLY_HOLE_SIZE);
@@ -1239,6 +1240,7 @@ function runGroomAndLoad() {
     const finalHole = buffer(FINAL_HOLE_SIZE);
 
     fillRawCellPointers(predecessor, fakeAddress);
+    keepAlive[keepIndex++] = separator2;
     keepAlive[keepIndex++] = separator;
     keepAlive[keepIndex++] = guard;
     keepAlive[keepIndex++] = predecessor;
