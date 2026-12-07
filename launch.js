@@ -5,6 +5,8 @@
   const _p = new URLSearchParams(location.search);
   const DEST = _p.get("rwx") === "1"
     ? "launch2.html?v=rwxtest-10&log=1&afterglow=rwxtest&mode=kpstep&g=drain:16&g=drainsz:0x4000&g=slots:8700000&g=slab:0x290000&g=bfly:0x60000&g=guard:0x50000&g=sep:0x10000&g=early:0x60000&g=pred:0x50000&g=final:0x80010&attempts=50#fw1404"
+    : _p.get("sweep") === "1"
+    ? "launch2.html?v=sweep-1&log=1&afterglow=run&mode=kpstep&g=drain:16&g=drainsz:0x4000&g=slots:8700000&g=slab:0x290000&g=guard:0x50000&g=sep:0x10000&g=sweep:1&attempts=200#fw1404"
     : "launch2.html?v=hen184-run50&log=1&afterglow=run&mode=kpstep&g=drain:16&g=drainsz:0x4000&g=slots:8700000&g=slab:0x290000&g=bfly:0x60000&g=guard:0x50000&g=sep:0x10000&g=early:0x60000&g=pred:0x50000&g=final:0x80010&attempts=50#fw1404";
 
   const countEl = document.getElementById("count"); 
