@@ -913,21 +913,15 @@ function loadHistoryCritical() {
     // Accept any length that's clearly corrupted (>uncorrupted 0x10000).
     // EXPECTED_LENGTH=0x50001 is 13.52-specific; 14.04 heap gives a different ptr prefix.
     emit("LENGTH-CHECK", `actual=${compositionLength}-expected=${EXPECTED_LENGTH}`);
-    if (compositionLength <= (CONTROL_INDEX + 1)) {
-      result[DUPLICATE_INDEX] = undefined;
-      result = null;
-      clearPredecessor();
-      compositionSubReason = "len=" + compositionLength;
-      retrySafe = true;
-      compositionState = 3;
-      return;
-    }
+    // run33: length gate bypassed — expose clone-miss vs downstream sub-reasons.
+    // 65536 == uncorrupted outerGraph length; UAF fires when length >> 0x10000.
 
     if (result[1] === result[DUPLICATE_INDEX]) {
       result[DUPLICATE_INDEX] = undefined;
       candidate = null;
       result = null;
       clearPredecessor();
+      compositionSubReason = "clone-miss/len=" + compositionLength;
       retrySafe = true;
       compositionState = 2;
       return;

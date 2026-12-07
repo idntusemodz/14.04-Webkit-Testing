@@ -10,14 +10,16 @@ Usage (from PS4_1404_pub folder):
 Then on the PS4: http://192.168.1.171:8080/launch.html
 """
 
-import os, sys, threading
-from http.server import HTTPServer, SimpleHTTPRequestHandler
+import os, threading
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from datetime import datetime
 
 PC_IP   = "192.168.1.171"
-PS4_IP  = "192.168.1.59"
 PORT    = 8080
 LOG_LOCK = threading.Lock()
+
+def ts():
+    return datetime.now().strftime("%H:%M:%S.%f")[:-3]
 
 class Handler(SimpleHTTPRequestHandler):
     def end_headers(self):
@@ -38,45 +40,46 @@ class Handler(SimpleHTTPRequestHandler):
         length = int(self.headers.get("Content-Length", 0))
         body = self.rfile.read(length).decode("utf-8", errors="replace") if length else ""
 
-        # strip query param if legacy fetch hook sends m=...
-        if self.path.startswith("/ag_log") and body == "":
+        if self.path.startswith("/ag_log") and not body:
             from urllib.parse import urlparse, parse_qs
             qs = parse_qs(urlparse(self.path).query)
             body = qs.get("m", [""])[0]
 
-        ts = datetime.now().strftime("%H:%M:%S.%f")[:-3]
         with LOG_LOCK:
-            print(f"[{ts}] {body}", flush=True)
+            print(f"[{ts()}] {body}", flush=True)
 
         self.send_response(204)
         self.send_header("Access-Control-Allow-Origin", "*")
         self.end_headers()
 
     def do_GET(self):
-        # legacy ag_log via GET (/ag_log?m=...)
         if self.path.startswith("/ag_log"):
             from urllib.parse import urlparse, parse_qs
             qs = parse_qs(urlparse(self.path).query)
             msg = qs.get("m", [""])[0]
-            ts = datetime.now().strftime("%H:%M:%S.%f")[:-3]
             with LOG_LOCK:
-                print(f"[{ts}] {msg}", flush=True)
+                print(f"[{ts()}] {msg}", flush=True)
             self.send_response(204)
             self.send_header("Access-Control-Allow-Origin", "*")
             self.end_headers()
             return
         super().do_GET()
 
+    def send_error(self, code, message=None, explain=None):
+        with LOG_LOCK:
+            print(f"[{ts()}] 404 {self.path}", flush=True)
+        super().send_error(code, message, explain)
+
     def log_message(self, fmt, *args):
-        pass  # silence HTTP access log; only PS4 log lines matter
+        pass  # silence normal 200 access log
 
 
 if __name__ == "__main__":
     os.chdir(os.path.dirname(os.path.abspath(__file__)))
-    srv = HTTPServer(("0.0.0.0", PORT), Handler)
+    srv = ThreadingHTTPServer(("0.0.0.0", PORT), Handler)
     print(f"serving {os.getcwd()}")
     print(f"PS4 → http://{PC_IP}:{PORT}/launch.html")
-    print(f"logs will appear here in real time")
+    print(f"logs stream here | 404s shown as '404 /path'")
     print("-" * 60)
     try:
         srv.serve_forever()
