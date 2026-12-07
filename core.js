@@ -1232,7 +1232,9 @@ function runGroomAndLoad() {
     emit("SSV-GROOM-ENTER", `n=${DRAIN_COUNT}`);
 
     const channel = new MessageChannel();
-    channel.port1.close();
+    // run50: close port2 (receiver) only — port1 must stay open so postMessage
+    // actually processes transferables. If port1 is closed, WebKit returns early
+    // before detaching buffers and backing stores are never freed.
     channel.port2.close();
 
     for (let i = 0; i < DRAIN_COUNT; ++i)
@@ -1267,6 +1269,10 @@ function runGroomAndLoad() {
       earlyHole,
       finalHole,
     ]);
+    emit(
+      "HOLES-STATUS",
+      `bfly1=${butterflyHole1.byteLength}/final=${finalHole.byteLength}/detached=${butterflyHole1.byteLength === 0}`,
+    );
     loadHistoryCritical();
 
     outerGraph = null;
