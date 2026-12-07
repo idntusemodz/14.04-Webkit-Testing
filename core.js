@@ -1295,18 +1295,18 @@ function runGroomAndLoad() {
 
     const channel2 = new MessageChannel();
     channel2.port2.onmessage = function () {
-      // run43: drop refs then yield one event loop cycle so JSC incremental GC
+      // run44: drop refs then yield one event loop cycle so JSC incremental GC
       // can begin collecting freed String holes before the pressure kick.
       try { holes.length = 0; } catch (_) {}
       outerGraph = null;
       fillerGraph = null;
       // setTimeout(0) gives JSC one idle task boundary → incremental GC opportunity.
-      // Then 30 × 400K doubles (~96 MB) on top of ~64 MB carrier = ~160 MB live,
-      // crossing any reasonable threshold and forcing a full collection.
+      // 60 × 400K doubles (~192 MB) on top of ~64 MB carrier = ~256 MB live,
+      // crossing the threshold and forcing a full collection of freed String holes.
       setTimeout(function () {
         try {
-          const _kick = new Array(30);
-          for (let _ki = 0; _ki < 30; _ki++) {
+          const _kick = new Array(60);
+          for (let _ki = 0; _ki < 60; _ki++) {
             _kick[_ki] = new Array(400000);
             _kick[_ki].fill(0.5);
           }
