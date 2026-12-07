@@ -920,12 +920,14 @@ function loadHistoryCritical() {
       const fakeHigh = Math.floor(fakeAddress / 0x100000000);
       const fakeLow32 = fakeAddress - fakeHigh * 0x100000000;
       const ctrl = result[CONTROL_INDEX]; // -64000 means butterfly covers idx 65535
-      emit("GROOM-EXPECT", `fake-low32=${fakeLow32}-fake=${hex(fakeAddress)}-ctrl=${ctrl}-arrlen=${compositionLength}`);
       result[DUPLICATE_INDEX] = undefined;
       candidate = null;
       result = null;
       clearPredecessor();
-      compositionSubReason = "clone-miss/len=" + compositionLength;
+      // Embed fake-low32 and ctrl in compositionSubReason so they appear in
+      // the AUTO-RETRY-SCHEDULED line (display filter hides GROOM-EXPECT emit).
+      // fake-low32 = what arrlen should be if groom fires; ctrl=-64000 = large bfly.
+      compositionSubReason = "fake=" + fakeLow32 + "/ctrl=" + ctrl;
       retrySafe = true;
       compositionState = 2;
       return;
@@ -1443,7 +1445,7 @@ function reportComposition() {
 
   if (compositionState === 2) {
     emit("NORMAL-CLONE-MISS", `known-reference-returned=true-arrlen=${compositionLength}-caplen=${copiedLength}`);
-    scheduleSafeRetry("normal-clone-miss/arrlen=" + compositionLength + "/caplen=" + copiedLength);
+    scheduleSafeRetry("normal-clone-miss/arrlen=" + compositionLength + "/caplen=" + copiedLength + (compositionSubReason ? "/" + compositionSubReason : ""));
     return;
   }
 
