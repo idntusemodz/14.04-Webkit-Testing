@@ -1295,26 +1295,32 @@ function runGroomAndLoad() {
 
     const channel2 = new MessageChannel();
     channel2.port2.onmessage = function () {
-      try {
-        // Drop hole refs: holes[0,2,4,6] freed; [1,3,5] still alive via keepAlive.
-        holes.length = 0;
-        // Null large graph objects to maximise GC sweep size.
-        outerGraph = null;
-        fillerGraph = null;
-        // ~300K short-lived objects push GC heap past threshold → full collection,
-        // which frees the freed String backing stores in fastMalloc large-object pool.
-        const _p = new Array(300000);
-        for (let _i = 0; _i < 300000; _i++) _p[_i] = { v: _i, w: _i * 2 };
-        _p.length = 0;
-        loadHistoryCritical();
-        try { history.replaceState(null, ""); } catch (_) {}
-      } catch (error) {
-        try { clearPredecessor(); } catch {}
-        retrySafe = true;
-        compositionError = error;
-        compositionState = -1;
-      }
-      reportComposition();
+      // run43: drop refs then yield one event loop cycle so JSC incremental GC
+      // can begin collecting freed String holes before the pressure kick.
+      try { holes.length = 0; } catch (_) {}
+      outerGraph = null;
+      fillerGraph = null;
+      // setTimeout(0) gives JSC one idle task boundary → incremental GC opportunity.
+      // Then 30 × 400K doubles (~96 MB) on top of ~64 MB carrier = ~160 MB live,
+      // crossing any reasonable threshold and forcing a full collection.
+      setTimeout(function () {
+        try {
+          const _kick = new Array(30);
+          for (let _ki = 0; _ki < 30; _ki++) {
+            _kick[_ki] = new Array(400000);
+            _kick[_ki].fill(0.5);
+          }
+          _kick.length = 0;
+          loadHistoryCritical();
+          try { history.replaceState(null, ""); } catch (_) {}
+        } catch (error) {
+          try { clearPredecessor(); } catch {}
+          retrySafe = true;
+          compositionError = error;
+          compositionState = -1;
+        }
+        reportComposition();
+      }, 0);
     };
     channel2.port1.postMessage(0); // no transferables — just trigger async delivery
     channel2.port1.close();
