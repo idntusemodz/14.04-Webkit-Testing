@@ -1045,6 +1045,8 @@ let allDone = false,
         };
         if (params.get("afterglow") === "probe") {
           ag.probeAfterglow(agCtx);
+        } else if (params.get("afterglow") === "rwxtest") {
+          ag.rwxtest(agCtx);
         } else {
           await ag.runAfterglow(agCtx);
         }
