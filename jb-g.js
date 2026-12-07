@@ -267,6 +267,41 @@ function mark(tag, detail) {
       outEl.scrollHeight;
   }
 
+  // Persistent status bar — always visible regardless of scroll
+  try {
+    const pinEl = document.getElementById("statusPin");
+    if (pinEl && SHOW_LOG) {
+      const r = String(raw || "");
+      if (tag === "HOLES-STATUS" || (r.indexOf("bfly1=") >= 0 && r.indexOf("detached=") >= 0)) {
+        const ok = r.indexOf("detached=true") >= 0;
+        pinEl.textContent = "HOLES: " + r;
+        pinEl.style.color = ok ? "#00cc33" : "#cc4444";
+      } else if (tag === "rwx") {
+        if (r.indexOf("mmap RWX") >= 0) {
+          pinEl.textContent = r;
+          pinEl.style.color = "#cc8800";
+        } else if (r.indexOf("bare ret") >= 0) {
+          const ok = r.indexOf("SURVIVED") >= 0;
+          pinEl.textContent = "EXEC:" + (ok ? "✓" : "✗DEAD");
+          pinEl.style.color = ok ? "#cc8800" : "#cc4444";
+        } else if (r.indexOf("sidt SURVIVED") >= 0) {
+          pinEl.textContent = (pinEl.textContent || "") + " | SIDT:✓";
+          pinEl.style.color = "#cc8800";
+        } else if (r.indexOf("sidt THREW") >= 0) {
+          pinEl.textContent = (pinEl.textContent || "") + " | SIDT:✗TRAP";
+        } else if (r.indexOf("sgdt SURVIVED") >= 0) {
+          pinEl.textContent = (pinEl.textContent || "") + " | SGDT:✓";
+          pinEl.style.color = "#cc8800";
+        } else if (r.indexOf("sgdt THREW") >= 0) {
+          pinEl.textContent = (pinEl.textContent || "") + " | SGDT:✗TRAP";
+        } else if (r.indexOf("kbase=") >= 0) {
+          pinEl.textContent = (pinEl.textContent || "") + " | " + r.trim();
+          pinEl.style.color = "#00ff41";
+        }
+      }
+    }
+  } catch (_) {}
+
 }
 
 function trace(tag, detail) {

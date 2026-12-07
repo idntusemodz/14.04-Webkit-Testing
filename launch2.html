@@ -176,6 +176,21 @@
 
     /* hidden wrap (shown by body.log) */
     #wrap { display:none; }
+
+    /* ── pinned status bar ───────────────────────────────────────── */
+    #statusPin { display:none; }
+    body.log #statusPin {
+      display:block;
+      padding:3px 12px;
+      min-height:16px;
+      background:#060300;
+      border-bottom:1px solid #2a1200;
+      font:10px/1.5 var(--mono);
+      color:#cc8800;
+      letter-spacing:0.08em;
+      white-space:pre-wrap;
+      word-break:break-all;
+    }
   </style>
 </head>
 <body>
@@ -203,6 +218,7 @@
   <!-- log panel (shown in body.log) -->
   <div id="wrap">
     <div id="state"></div>
+    <div id="statusPin"></div>
     <div id="out"></div>
   </div>
 
