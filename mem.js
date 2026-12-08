@@ -1,11 +1,17 @@
-import { int64 } from "./int64.js";
+/* Specifiers MUST be identical to the ones jb-g.js uses.
+   "./core.js" and "./core.js?v=1404g-r51" load as TWO separate module
+   instances in ES modules; the second copy's state (the fake cell, rwHeader,
+   attempt state) would be empty, so carrierHeaderCopy() /
+   carrierHomeVector() would return zeros and every promotion would fail,
+   and releaseFakeCell() would release the wrong copy. Keep in sync. */
+import { int64 } from "./int64.js?v=1404f";
 
 import {
   releaseFakeCell,
   fakeCellReleased,
   carrierHeaderCopy,
   carrierHomeVector,
-} from "./core.js";
+} from "./core.js?v=1404g-r51";
 
 let carrier = null;
 
