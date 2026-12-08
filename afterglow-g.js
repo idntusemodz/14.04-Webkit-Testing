@@ -1843,7 +1843,7 @@ say("[17c] surf-probes-done -- entering apm-preflight");
       // 2a. Pipe FIONBIO — baseline: does ioctl work at all from WebProcess?
       //     rv=0 => ioctl syscall is live; dmem0 is specifically blocked
       //     rv=-1 e=22 => ioctl syscall itself is globally blocked/dead
-n      { const _pp = alloc(16); wipe(_pp, 16);
+      { const _pp = alloc(16); wipe(_pp, 16);
         const _pprv = sc(S.pipe, _pp.at).i32;  // syscall 42
         if (_pprv === 0) {
           const _pfr = _pp.dv.getInt32(0,true);
