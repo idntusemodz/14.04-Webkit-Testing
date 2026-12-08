@@ -7,7 +7,15 @@ serve.py -- local dev server for PS4_1404_pub
 Usage (from PS4_1404_pub folder):
   python serve.py
 
-Then on the PS4: http://192.168.1.171:8080/launch.html
+Then on the PS4:  http://192.168.1.171:8080/
+  -> opens index.html, the ONLY entry to the WebKit exploit chain
+     (index.html -> LAUNCH PHANTOMHEN -> launch2.html -> jb-g.js -> WebKit
+      primitive -> afterglow kernel stage -> HEN payload download).
+  -> launch.html is retired: it now just redirects to index.html. On FW 14.0x
+     it could never run the exploit (no afterglow params, no landing-page
+     referrer), so it spun forever and ended on "Restart your console".
+  -> NOTE: there is no media-player / MKV entry anywhere in this host; the
+     browser route above IS the WebKit exploit.
 """
 
 import os, threading
@@ -78,7 +86,7 @@ if __name__ == "__main__":
     os.chdir(os.path.dirname(os.path.abspath(__file__)))
     srv = ThreadingHTTPServer(("0.0.0.0", PORT), Handler)
     print(f"serving {os.getcwd()}")
-    print(f"PS4 → http://{PC_IP}:{PORT}/launch.html")
+    print(f"PS4 → http://{PC_IP}:{PORT}/   (index.html — WebKit entry; click LAUNCH PHANTOMHEN)")
     print(f"logs stream here | 404s shown as '404 /path'")
     print("-" * 60)
     try:
