@@ -213,6 +213,7 @@ globalThis.__CORE_MEM_INFO =
     profile: HX_MEM ? HX_MEM.name : null,
 
     
+
     get slots() {
       return CARRIER_SLOTS;
     },
