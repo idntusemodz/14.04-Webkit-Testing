@@ -43,6 +43,18 @@
   });
 
   
+  /* Firmware shown on the ready line is read from the console's user agent
+     (same UA shape ps4_offsets.js parses). The old text was a hardcoded
+     "14.02 kernel exploit loaded" left over from when the host was first
+     built on 14.02 -- it claimed the wrong firmware on every other 14.0x
+     console. If the UA is not a PS4 one, fall back to the 14.0x family. */
+  const uaFw = (function () {
+    const m = (navigator.userAgent || "").match(
+      /PlayStation\s+4[\/ ](\d+)\.(\d+)/i,
+    );
+    return m ? m[1] + "." + m[2] : null;
+  })();
   if (countEl) countEl.textContent =
-    "PhantomHEN ready. 14.02 kernel exploit loaded. Click to begin.";
+    "PhantomHEN ready. FW " + (uaFw || "14.0x") +
+    " exploit chain loaded. Click to begin.";
 })();
