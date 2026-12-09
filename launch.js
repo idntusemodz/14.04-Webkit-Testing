@@ -15,7 +15,16 @@
     ? "launch2.html?v=rwxtest-12&log=1&afterglow=rwxtest&mode=kpstep&g=drain:16&g=drainsz:0x4000&g=slots:8700000&g=slab:0x290000&g=bfly:0x60000&g=guard:0x50000&g=sep:0x10000&g=early:0x60000&g=pred:0x50000&g=final:0x80010&attempts=50#fw1404"
     : _p.get("sweep") === "1"
     ? "launch2.html?v=sweep-3&log=1&afterglow=run&mode=kpstep&g=drain:16&g=drainsz:0x4000&g=slots:8700000&g=slab:0x290000&g=guard:0x50000&g=sep:0x10000&g=sweep:1&attempts=200#fw1404"
-    : "launch2.html?v=hen184g-r52&log=1&afterglow=run&mode=kpstep&g=drain:16&g=drainsz:0x4000&g=slots:8700000&g=slab:0x290000&g=bfly:0x60000&g=guard:0x50000&g=sep:0x10000&g=early:0x60000&g=pred:0x50000&g=final:0x80010&attempts=12#fw1404";
+    /* hen184g-r53: normal launch now rotates the repo's own SWEEP_HOLE_CONFIGS
+       (core.js, g=sweep:1) instead of repeating one pinned groom config.
+       Live runs on 14.04 showed every attempt ending in
+       AUTO-RETRY-SCHEDULED reason=normal-clone-miss/arrlen=65536 -- the same
+       hole sizes retried 12 times, which reads as a hang at "RAM: checking".
+       Sweep idx 0 IS the pinned baseline (bfly 0x60000 / early 0x60000 /
+       final 0x80010 / pred default), so attempt 1 is unchanged; attempts 2+
+       then walk the 25 configs the repo already catalogued for 14.04.
+       attempts=26 covers all 25 exactly once. */
+    : "launch2.html?v=hen184g-r53&log=1&afterglow=run&mode=kpstep&g=drain:16&g=drainsz:0x4000&g=slots:8700000&g=slab:0x290000&g=bfly:0x60000&g=guard:0x50000&g=sep:0x10000&g=early:0x60000&g=pred:0x50000&g=final:0x80010&g=sweep:1&attempts=26#fw1404";
 
   const countEl = document.getElementById("count"); 
   const content = document.querySelector(".content");
