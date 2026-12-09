@@ -1,0 +1,26 @@
+# Large binary files — don't push to GitHub
+*.sprx
+*.bin
+*.elf
+*.dmp
+*.sorbisdmp
+*.orbisdmpmanifest
+*.orbisstate
+*.pem
+
+# Python cache
+__pycache__/
+*.pyc
+
+# Large generated MKV sets (too big for GitHub)
+brute_diag/
+brute_spray/
+brute_mkv/
+D:/
+
+# Log files
+*.log
+report.log
+
+# Keep these important small bins
+!kern_exploit.bin
