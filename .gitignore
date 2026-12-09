@@ -22,5 +22,7 @@ D:/
 *.log
 report.log
 
-# Keep these important small bins
+# Keep these important payload bins
 !kern_exploit.bin
+!hen1404.bin
+!patchset-1404.bin
