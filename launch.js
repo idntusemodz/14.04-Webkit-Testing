@@ -3,11 +3,19 @@
 
   const COUNTDOWN_SEC = 0;
   const _p = new URLSearchParams(location.search);
+  /* Cache keys (?v=) MUST move whenever any module changes: the console's
+     browser serves stale copies under an unchanged URL, which is how a
+     console can end up running an old chain that looks like a hang.
+     attempts=12 for the normal launch: a WebKit-stage attempt costs nothing
+     in the kernel (userland UAF only), and per the repo's own sizing note
+     about one in three attempts lands, so 12 puts the miss chance well under
+     0.1% while keeping a failed run's wait measured in minutes, not an hour.
+     Tuning modes keep their long ceilings on purpose. */
   const DEST = _p.get("rwx") === "1"
-    ? "launch2.html?v=rwxtest-11&log=1&afterglow=rwxtest&mode=kpstep&g=drain:16&g=drainsz:0x4000&g=slots:8700000&g=slab:0x290000&g=bfly:0x60000&g=guard:0x50000&g=sep:0x10000&g=early:0x60000&g=pred:0x50000&g=final:0x80010&attempts=50#fw1404"
+    ? "launch2.html?v=rwxtest-12&log=1&afterglow=rwxtest&mode=kpstep&g=drain:16&g=drainsz:0x4000&g=slots:8700000&g=slab:0x290000&g=bfly:0x60000&g=guard:0x50000&g=sep:0x10000&g=early:0x60000&g=pred:0x50000&g=final:0x80010&attempts=50#fw1404"
     : _p.get("sweep") === "1"
-    ? "launch2.html?v=sweep-2&log=1&afterglow=run&mode=kpstep&g=drain:16&g=drainsz:0x4000&g=slots:8700000&g=slab:0x290000&g=guard:0x50000&g=sep:0x10000&g=sweep:1&attempts=200#fw1404"
-    : "launch2.html?v=hen184g-r51&log=1&afterglow=run&mode=kpstep&g=drain:16&g=drainsz:0x4000&g=slots:8700000&g=slab:0x290000&g=bfly:0x60000&g=guard:0x50000&g=sep:0x10000&g=early:0x60000&g=pred:0x50000&g=final:0x80010&attempts=50#fw1404";
+    ? "launch2.html?v=sweep-3&log=1&afterglow=run&mode=kpstep&g=drain:16&g=drainsz:0x4000&g=slots:8700000&g=slab:0x290000&g=guard:0x50000&g=sep:0x10000&g=sweep:1&attempts=200#fw1404"
+    : "launch2.html?v=hen184g-r52&log=1&afterglow=run&mode=kpstep&g=drain:16&g=drainsz:0x4000&g=slots:8700000&g=slab:0x290000&g=bfly:0x60000&g=guard:0x50000&g=sep:0x10000&g=early:0x60000&g=pred:0x50000&g=final:0x80010&attempts=12#fw1404";
 
   const countEl = document.getElementById("count"); 
   const content = document.querySelector(".content");

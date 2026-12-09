@@ -33,10 +33,10 @@
           width:34px; height:34px; border-color:var(--red); border-style:solid; opacity:0.55; }
     .hc.tl { top:9px;  left:9px;   border-width:2px 0 0 2px; }
     .hc.tr { top:9px;  right:9px;  border-width:2px 2px 0 0; }
-    .hc.bl { bottom:9px; left:9px;  border-width:0 0 2px 2px; }
-    .hc.br { bottom:9px; right:9px; border-width:0 2px 2px 0; }
+    .hc.bl { bottom:9px; left:9px;   border-width:0 0 2px 2px; }
+    .hc.br { bottom:9px; right:9px;  border-width:0 2px 2px 0; }
 
-    /* ── header ─────────────────────────────────────────────────── */
+    /* ── header ─────────────────────────────────────────── */
     #brand {
       display:flex; align-items:center; gap:12px;
       padding:7px 13px;
@@ -54,7 +54,7 @@
       margin-left:auto; font-size:10px; letter-spacing:0.14em; color:#440000;
     }
 
-    /* ── RAM box ─────────────────────────────────────────────────── */
+    /* ── RAM box ─────────────────────────────────────────── */
     #ramBox {
       display:flex; align-items:center; gap:10px;
       padding:5px 13px;
@@ -66,7 +66,7 @@
     }
     #ramBox::before { content:"MEM  "; color:#440000; }
 
-    /* ── spinner (default state) ─────────────────────────────────── */
+    /* ── spinner (default state) ─────────────────────────── */
     #spin {
       position:fixed; top:calc(50% + 24px); left:50%;
       width:60px; height:60px; margin:-30px 0 0 -30px;
@@ -99,7 +99,7 @@
     }
     @keyframes logoBob { 0%,100%{transform:scale(0.93)} 50%{transform:scale(1.07)} }
 
-    /* ── done / fail message ─────────────────────────────────────── */
+    /* ── done / fail message ─────────────────────────────── */
     #msg {
       position:fixed; top:50%; left:0; right:0;
       transform:translateY(-50%);
@@ -107,7 +107,7 @@
       font-size:16px; letter-spacing:0.18em;
     }
 
-    /* ── log panel ───────────────────────────────────────────────── */
+    /* ── log panel ────────────────────────────────────────── */
     #state { display:none; }
     #out   { display:none; }
 
@@ -177,7 +177,7 @@
     /* hidden wrap (shown by body.log) */
     #wrap { display:none; }
 
-    /* ── pinned status bar ───────────────────────────────────────── */
+    /* ── pinned status bar ───────────────────────────────── */
     #statusPin { display:none; }
     body.log #statusPin {
       display:block;
@@ -225,7 +225,60 @@
   <p class="byline">PhantomHEN &nbsp;<span>by iDntUseModz</span></p>
 
   <script type="module">
-    import "./jb-g.js?v=hen184g-r51";
+    /* BOOTSTRAP — the old page did a bare `import "./jb-g.js?v=..."` here.
+       That had two failure modes the screen never showed:
+       1. Before jb-g.js booted, the RAM box sat on the static
+          "RAM: checking..." with the spinner turning -- indistinguishable
+          from a hang, even though nothing had started yet.
+       2. If the import itself failed (404 from a stale cache, the server not
+          running, an out-of-memory kill mid-fetch), a module import error
+          NEVER reaches the page: the browser just logs it and leaves the
+          default UI spinning forever with nothing behind it.
+       Both now surface: the RAM box says what stage boot is at, and a failed
+       import pins the .fail message instead of a silent forever-spinner.
+       The ?v= key must move whenever ANY module in the chain changes, or the
+       console's browser serves the stale cached copy under the same URL. */
+    const ramBox = document.getElementById("ramBox");
+    const msgEl = document.getElementById("msg");
+
+    function bootFail(why) {
+      try {
+        document.body.className = "fail";
+        if (ramBox) ramBox.textContent = "RAM: boot FAILED";
+        if (msgEl)
+          msgEl.textContent =
+            "Exploit did not start (" + why + ") -- reopen the browser " +
+            "and make sure serve.py is running and this page was opened " +
+            "fresh, not from the browser's restored session.";
+      } catch (e) {}
+    }
+
+    if (ramBox) ramBox.textContent = "RAM: loading exploit modules...";
+
+    /* Module errors are silent by default. These handlers are armed only for
+       the boot window: once the import settles (or 15 s pass, so a long fetch
+       on a slow console is not misread), jb-g.js's own watchdog owns the
+       screen and stray errors must NOT pin the fail message. __JB_ALIVE is
+       honoured when the running jb-g.js sets it, but the timer makes the
+       boot guard safe with older builds that never do. */
+    var bootSettled = false;
+    function settleBoot() {
+      if (!bootSettled) bootSettled = true;
+    }
+    setTimeout(settleBoot, 15000);
+
+    window.addEventListener("error", function (ev) {
+      if (bootSettled || globalThis.__JB_ALIVE) return;
+      bootFail("script error: " + ((ev && ev.message) || "unknown"));
+    });
+    window.addEventListener("unhandledrejection", function (ev) {
+      if (bootSettled || globalThis.__JB_ALIVE) return;
+      bootFail("module error: " + ((ev && ev.reason && ev.reason.message) || "unknown"));
+    });
+
+    import("./jb-g.js?v=hen184g-r52").then(settleBoot, function (e) {
+      bootFail("could not load jb-g.js: " + ((e && e.message) || "import error"));
+    });
   </script>
 </body>
 </html>

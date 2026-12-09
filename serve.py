@@ -7,7 +7,7 @@ serve.py -- local dev server for PS4_1404_pub
 Usage (from PS4_1404_pub folder):
   python serve.py
 
-Then on the PS4:  http://<this PC's LAN IP>:8080/
+Then on the PS4:  http://<this PC's LAN IP>:8080/   (printed at startup)
   -> opens index.html, the ONLY entry to the WebKit exploit chain
      (index.html -> LAUNCH PHANTOMHEN -> launch2.html -> jb-g.js -> WebKit
       primitive -> afterglow kernel stage -> HEN payload download).
@@ -25,24 +25,21 @@ from datetime import datetime
 PORT    = 8080
 LOG_LOCK = threading.Lock()
 
-
-def lan_ip():
-    """Return the address this PC uses on its default route (the LAN IP the
-    PS4 must type). UDP connect() sends no packets; it just picks the
-    interface the kernel would route through. Falls back to 127.0.0.1 when
-    there is no route (offline testing)."""
+def detect_lan_ip():
+  """Best-effort LAN address for the startup banner only.
+  The server itself binds 0.0.0.0, so it works whatever this returns;
+  the old banner hardcoded the original author's PC IP (192.168.1.171),
+  which pointed every other user at a dead address."""
+  try:
     s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     try:
-        s.connect(("10.255.255.255", 1))
-        return s.getsockname()[0]
-    except Exception:
-        try:
-            return socket.gethostbyname(socket.gethostname())
-        except Exception:
-            return "127.0.0.1"
+      s.connect(("8.8.8.8", 80))  # no traffic sent; just picks a local iface
+      ip = s.getsockname()[0]
     finally:
-        s.close()
-
+      s.close()
+    return ip
+  except Exception:
+    return "127.0.0.1"
 
 def ts():
     return datetime.now().strftime("%H:%M:%S.%f")[:-3]
@@ -102,10 +99,9 @@ class Handler(SimpleHTTPRequestHandler):
 
 if __name__ == "__main__":
     os.chdir(os.path.dirname(os.path.abspath(__file__)))
-    PC_IP = lan_ip()
     srv = ThreadingHTTPServer(("0.0.0.0", PORT), Handler)
     print(f"serving {os.getcwd()}")
-    print(f"PS4 -> http://{PC_IP}:{PORT}/   (index.html -- WebKit entry; click LAUNCH PHANTOMHEN)")
+    print(f"PS4 → http://{detect_lan_ip()}:{PORT}/   (index.html — WebKit entry; click LAUNCH PHANTOMHEN)")
     print(f"logs stream here | 404s shown as '404 /path'")
     print("-" * 60)
     try:
