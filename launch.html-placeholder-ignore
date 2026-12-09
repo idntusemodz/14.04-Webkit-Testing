@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8"/>
+  <title>PhantomHEN — redirecting…</title>
+  <script>
+    /* launch.html was the old direct-execution entry page. On FW 14.0x it can
+       NEVER run the exploit: it loads jb-g.js with no query parameters, so
+       afterglow is unset (no kernel stage), the landing-page referrer guard
+       can never pass, and the run always stops at the kernel-table check --
+       the page spun forever and ended on "Restart your console".
+
+       The WebKit exploit chain starts on index.html:
+         index.html -> LAUNCH PHANTOMHEN -> launch2.html -> jb-g.js
+                    -> core.js (WebKit primitive) -> afterglow kernel stage
+                    -> hen1404.bin payload download.
+
+       This page exists only so that old bookmarks, links and the URL printed
+       by older serve.py versions land on the working WebKit chain. */
+    location.replace("index.html");
+  </script>
+</head>
+<body style="background:#000;color:#00ff41;font:13px/1.5 'Courier New',monospace;display:flex;align-items:center;justify-content:center;height:100vh;margin:0">
+  <p>[ PhantomHEN ] old entry page retired — redirecting to the WebKit chain (index.html)…</p>
+</body>
+</html>

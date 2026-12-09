@@ -198,6 +198,15 @@ const PATCHES = [
 
 const STATE = { ctx: null, units: {}, clones: 0, base: null, stubs: {}, batch: undefined, retry: false };
 
+/* Log shipping opt-out: add &aglog=0 to the URL. The log fetch is
+   same-origin (ag_log?m=...), so it always hits whatever host is actually
+   serving the page -- the PC running serve.py, whatever its LAN IP is. The
+   old hardcoded http://192.168.1.171:8080 was the original author's PC: on
+   any other network it is a dead host, and every AG line became a failing
+   cross-origin request inside a WebProcess with no memory to spare. */
+const AG_LOGS_ON =
+  new URLSearchParams(location.search).get("aglog") !== "0";
+
 function host() {
   if (!STATE.ctx) throw new Error("afterglow: no host installed");
   return STATE.ctx;
@@ -206,7 +215,8 @@ function host() {
 function say(fmt) {
   host().mark("AG", fmt);
   try {
-    fetch("http://192.168.1.171:8080/ag_log?m=" + encodeURIComponent(fmt), { keepalive: true }).catch(function () {});
+    if (AG_LOGS_ON)
+      fetch("ag_log?m=" + encodeURIComponent(fmt), { keepalive: true }).catch(function () {});
   } catch (e) {}
 }
 

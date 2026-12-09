@@ -7,16 +7,39 @@ serve.py -- local dev server for PS4_1404_pub
 Usage (from PS4_1404_pub folder):
   python serve.py
 
-Then on the PS4: http://192.168.1.171:8080/launch.html
+Then on the PS4:  http://<this PC's LAN IP>:8080/   (printed at startup)
+  -> opens index.html, the ONLY entry to the WebKit exploit chain
+     (index.html -> LAUNCH PHANTOMHEN -> launch2.html -> jb-g.js -> WebKit
+      primitive -> afterglow kernel stage -> HEN payload download).
+  -> launch.html is retired: it now just redirects to index.html. On FW 14.0x
+     it could never run the exploit (no afterglow params, no landing-page
+     referrer), so it spun forever and ended on "Restart your console".
+  -> NOTE: there is no media-player / MKV entry anywhere in this host; the
+     browser route above IS the WebKit exploit.
 """
 
-import os, threading
+import os, socket, threading
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from datetime import datetime
 
-PC_IP   = "192.168.1.171"
 PORT    = 8080
 LOG_LOCK = threading.Lock()
+
+def detect_lan_ip():
+  """Best-effort LAN address for the startup banner only.
+  The server itself binds 0.0.0.0, so it works whatever this returns;
+  the old banner hardcoded the original author's PC IP (192.168.1.171),
+  which pointed every other user at a dead address."""
+  try:
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+      s.connect(("8.8.8.8", 80))  # no traffic sent; just picks a local iface
+      ip = s.getsockname()[0]
+    finally:
+      s.close()
+    return ip
+  except Exception:
+    return "127.0.0.1"
 
 def ts():
     return datetime.now().strftime("%H:%M:%S.%f")[:-3]
@@ -78,7 +101,7 @@ if __name__ == "__main__":
     os.chdir(os.path.dirname(os.path.abspath(__file__)))
     srv = ThreadingHTTPServer(("0.0.0.0", PORT), Handler)
     print(f"serving {os.getcwd()}")
-    print(f"PS4 → http://{PC_IP}:{PORT}/launch.html")
+    print(f"PS4 → http://{detect_lan_ip()}:{PORT}/   (index.html — WebKit entry; click LAUNCH PHANTOMHEN)")
     print(f"logs stream here | 404s shown as '404 /path'")
     print("-" * 60)
     try:
