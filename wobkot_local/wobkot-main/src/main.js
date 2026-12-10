@@ -85,14 +85,7 @@ async function main() {
       throw new Error(`Unsupported console ${version.console}`);
   }
 
-  // Pre-fetch scripts into blob: URLs before ARW so post-ARW load_script()
-  // reads from memory with zero network — avoids the post-ARW network hang.
-  {
-    const _r = await fetch('src/kernel.js');
-    if (!_r.ok) throw new Error(`HTTP ${_r.status}: kernel.js prefetch`);
-    window._kernel_blob = URL.createObjectURL(
-      new Blob([await _r.text()], {type: 'application/javascript'}));
-  }
+  // TEMP: kernel.js removed — probe-only path.
   if (new URLSearchParams(location.search).get('probe') === '1') {
     const _r = await fetch('src/ps4/probe.js');
     if (!_r.ok) throw new Error(`HTTP ${_r.status}: probe.js prefetch`);
@@ -103,15 +96,20 @@ async function main() {
   await load_script('src/userland.js');
   await userland_main();
 
-  // Load probe.js BEFORE kernel.js so its function defs are in scope before
-  // kernel.js top-level code runs NativeFunction/Struct inits (which can
-  // corrupt the blob URL registry used by a later load_script call).
   if (window._probe_blob) {
+    // Minimal fn.* shims that kernel.js would normally define.
+    fn.open        = fn.open        || new NativeFunction(0x5,   'number');
+    fn.close       = fn.close       || new NativeFunction(0x6,   'number');
+    fn.ioctl       = fn.ioctl       || new NativeFunction(0x36,  'number');
+    fn.socket      = fn.socket      || new NativeFunction(0x61,  'number');
+    fn.setsockopt  = fn.setsockopt  || new NativeFunction(0x69,  'number');
+    fn.getsockopt  = fn.getsockopt  || new NativeFunction(0x76,  'number');
+    fn.getpid      = fn.getpid      || new NativeFunction(0x14,  'number');
+    fn.mmap        = fn.mmap        || new NativeFunction(0x1dd, 'bint');
+    fn.munmap      = fn.munmap      || new NativeFunction(0x49,  'number');
     await load_script(window._probe_blob);
-    window._probe_preloaded = true;
+    await probe_main();
   }
-  await load_script(window._kernel_blob);
-  await kernel_main();
 }
 
 logger.init();
