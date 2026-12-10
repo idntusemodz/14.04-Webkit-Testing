@@ -85,16 +85,18 @@ async function main() {
       throw new Error(`Unsupported console ${version.console}`);
   }
 
-  // Pre-fetch probe.js into blob URL before ARW (network works pre-ARW).
+  // Fetch probe.js source text before ARW — post-ARW <script> tags never
+  // fire onload (ARW corrupts WebKit's script-load machinery entirely).
+  // After ARW, (0,eval) executes the source: function declarations become
+  // global, so probe_main() is accessible without any network or script tag.
   const _pr = await fetch('src/ps4/probe.js');
   if (!_pr.ok) throw new Error(`HTTP ${_pr.status}: probe.js prefetch`);
-  window._probe_blob = URL.createObjectURL(
-    new Blob([await _pr.text()], {type: 'application/javascript'}));
+  window._probe_src = await _pr.text();
 
   await load_script('src/userland.js');
   await userland_main();
 
-  // Minimal fn.* shims — kernel.js is intentionally not loaded.
+  // Minimal fn.* shims (normally defined by kernel.js).
   fn.open       = fn.open       || new NativeFunction(0x5,   'number');
   fn.close      = fn.close      || new NativeFunction(0x6,   'number');
   fn.ioctl      = fn.ioctl      || new NativeFunction(0x36,  'number');
@@ -105,7 +107,9 @@ async function main() {
   fn.mmap       = fn.mmap       || new NativeFunction(0x1dd, 'bint');
   fn.munmap     = fn.munmap     || new NativeFunction(0x49,  'number');
 
-  await load_script(window._probe_blob);
+  // eval in global scope: function decls (probe_open/socket/kqueue/probe_main)
+  // all become global — no script tag, no network, no onload needed.
+  (0, eval)(window._probe_src);
   await probe_main();
 }
 
