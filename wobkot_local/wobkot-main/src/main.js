@@ -85,6 +85,13 @@ async function main() {
       throw new Error(`Unsupported console ${version.console}`);
   }
 
+  // Pre-fetch probe.js BEFORE ARW so post-ARW eval() needs no network call.
+  if (new URLSearchParams(location.search).get('probe') === '1') {
+    const _r = await fetch('src/ps4/probe.js');
+    if (!_r.ok) throw new Error(`HTTP ${_r.status}: probe.js prefetch`);
+    window._probe_src = await _r.text();
+  }
+
   await load_script('src/userland.js');
   await userland_main();
 
