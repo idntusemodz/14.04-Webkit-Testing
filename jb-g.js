@@ -409,7 +409,7 @@ let allDone = false,
     // simply repeated. About one in three lands, so a low ceiling gives up on
     // a page that would have worked; this one puts that failure well under a
     // tenth of a percent.
-    const ATTEMPTS = Math.max(1, parseInt(params.get("attempts") || "8", 10) || 8);
+    const ATTEMPTS = Math.max(1, parseInt(params.get("attempts") || "25", 10) || 25);
 
     const PRIMITIVE_ONLY = params.get("stop") === "primitive";
 
