@@ -1,10 +1,7 @@
-import { establishPrimitive } from "./core.js?v=1404f-r33";
+import { establishPrimitive } from "./core.js?v=1404f";
 import { installWindowP, pairStatus } from "./mem.js?v=1404f";
 import { int64 } from "./int64.js?v=1404f";
 import { offsetsFor, PS4 } from "./ps4_offsets.js?v=1404f";
-// run25: static import — loads afterglow-g.js at page-load time, before primitive acquisition.
-// This avoids the await suspension after PRIMITIVE-OK that caused run22b to hang silently.
-import * as _afterglowMod from "./afterglow-g.js?v=hen184-run29";
 
 const outEl = document.getElementById("out");
 const stateEl = document.getElementById("state");
@@ -59,7 +56,12 @@ const FROM_LANDING = (function () {
     const here = location.pathname.replace(/[^/]*$/, "");
     if (cameFrom !== here) return false;
     const file = r.pathname.slice(cameFrom.length);
-    return file === "" || file === "index.html";
+    /* Accept the landing page and the two explicit quick-launch shims
+       (go.html / go-s.html). Those redirect straight to launch.html, so the
+       referrer they produce is a deliberate user step, not a browser restore.
+       Without this the shims bounced to index.html and never launched. */
+    return file === "" || file === "index.html" ||
+      file === "go.html" || file === "go-s.html";
   } catch (e) {
     return false;
   }
@@ -266,41 +268,6 @@ function mark(tag, detail) {
     outEl.scrollTop =
       outEl.scrollHeight;
   }
-
-  // Persistent status bar — always visible regardless of scroll
-  try {
-    const pinEl = document.getElementById("statusPin");
-    if (pinEl && SHOW_LOG) {
-      const r = String(raw || "");
-      if (tag === "HOLES-STATUS" || (r.indexOf("bfly1=") >= 0 && r.indexOf("detached=") >= 0)) {
-        const ok = r.indexOf("detached=true") >= 0;
-        pinEl.textContent = "HOLES: " + r;
-        pinEl.style.color = ok ? "#00cc33" : "#cc4444";
-      } else if (tag === "rwx") {
-        if (r.indexOf("mmap RWX") >= 0) {
-          pinEl.textContent = r;
-          pinEl.style.color = "#cc8800";
-        } else if (r.indexOf("bare ret") >= 0) {
-          const ok = r.indexOf("SURVIVED") >= 0;
-          pinEl.textContent = "EXEC:" + (ok ? "✓" : "✗DEAD");
-          pinEl.style.color = ok ? "#cc8800" : "#cc4444";
-        } else if (r.indexOf("sidt SURVIVED") >= 0) {
-          pinEl.textContent = (pinEl.textContent || "") + " | SIDT:✓";
-          pinEl.style.color = "#cc8800";
-        } else if (r.indexOf("sidt THREW") >= 0) {
-          pinEl.textContent = (pinEl.textContent || "") + " | SIDT:✗TRAP";
-        } else if (r.indexOf("sgdt SURVIVED") >= 0) {
-          pinEl.textContent = (pinEl.textContent || "") + " | SGDT:✓";
-          pinEl.style.color = "#cc8800";
-        } else if (r.indexOf("sgdt THREW") >= 0) {
-          pinEl.textContent = (pinEl.textContent || "") + " | SGDT:✗TRAP";
-        } else if (r.indexOf("kbase=") >= 0) {
-          pinEl.textContent = (pinEl.textContent || "") + " | " + r.trim();
-          pinEl.style.color = "#00ff41";
-        }
-      }
-    }
-  } catch (_) {}
 
 }
 
@@ -1068,8 +1035,7 @@ let allDone = false,
          (afterglow=probe) fires no trigger and patches nothing, so a restored
          page may run that. */
       try {
-        // run23: use static import (loaded at page-start, before primitive).
-        const ag = _afterglowMod;
+        const ag = await import("./afterglow-g.js?v=hen184-1404f");
         // Exactly what afterglow reaches for, counted rather than guessed.
         const agCtx = {
           p: p, callAddr: callAddr, bufAddr: bufAddr, errno: errno,
@@ -1080,8 +1046,6 @@ let allDone = false,
         };
         if (params.get("afterglow") === "probe") {
           ag.probeAfterglow(agCtx);
-        } else if (params.get("afterglow") === "rwxtest") {
-          ag.rwxtest(agCtx);
         } else {
           await ag.runAfterglow(agCtx);
         }
