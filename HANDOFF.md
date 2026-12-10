@@ -176,6 +176,65 @@ fallback as a "workaround."
 
 ---
 
+## Gap 2 CLOSED (2026-12-10) — 14.04 WebKit offsets are proven
+
+The "WebKit offsets inherited from 13.52, never verified for 14.04" caveat is
+**resolved offline, no console dump required**:
+
+1. `Desktop\diff\` holds both PUPs decrypted + `system_fs_image` extracted.
+   `1402_sysfiles\common_lib_libSceNKWebKit.sprx` vs `1404_sysfiles\…`: both
+   31,419,289 B, **258 diff bytes only** — `0x374`/`0x37c` (version `02`→`04`)
+   and `0x650–0x74f` (256-B digest). `body(0x750:) identical: True`.
+   Same encrypted body + unchanged key table ⇒ same plaintext code.
+2. `Desktop\mkv_gen\libSceNKWebKit.sprx` (sha256 `48fa2ace…`, decrypted ELF):
+   the 13.52 `wk_*` table validates **14/14** at its RVAs, including
+   `wk_expm1_builtin = 0x2586880`.
+3. ⇒ `ps4_offsets.js` `wk_*` values are correct for 14.04.
+
+**Not covered:** `libkernel.sprx` body changed (−16 B) 14.02→14.04, so the
+`k_stubs` RVAs stay unproven — but `jb-g.js` byte-guards each seeded stub and
+falls back to the `k_scan_stage1` scanner, so a moved stub self-heals.
+
+**Do not use** `Desktop\ps4 goldhen stuff\ps4_offsets_1402.js` — its "VERIFIED"
+14.02 WebKit offsets are all wrong (e.g. `POP_RDI_RET 0x60480` is `e8 1b c1 d4`;
+correct is `0x5c480`). Its `hen1404.bin` is the old 293,532-B build.
+
+Remaining unknowns are kernel-only: hardware run, `hen1404.bin` execution,
+`PATCHES` provenance. The 14.04 kernel segment `80010002` is AES-encrypted and
+no decrypted 14.04 kernel exists on disk.
+
+---
+
+## Kernel `PATCHES` table PROVEN (2026-12-10) — and a run-blocking bug fixed
+
+A genuine 14.04 live kernel capture
+(`Desktop\ps4-14.04-kernel-dump-main\kernel-14.04.bin.gz`) decompresses to
+44,040,192 B, sha256 `02a24fef18c4993e0c5f1c5a22ea83114dab2d7fb32e7a0d63fce488d90f3563`
+— the hash `ps4_offsets.js` names. `verify_kern1404.py` checked every table
+entry against it:
+
+- **`PATCHES[15]` now 15/15 PASS** — but only after fixing **one wrong `orig`
+  byte**: `[0x01b7caf, "90e90000", "dlsym, open it to every caller", "0f82"]` →
+  `"0f85"`. The real kernel has `cmp rax,[rbp-0x30]; JNE` (`0f85`) there; the
+  `[7b]` preflight matches the read byte against `orig` and `next`, so `0f85`
+  matched neither and **would have aborted every 14.04 run** with
+  `[7b] kernel signature mismatch`. The patch *payload* (`90e90000`) was always
+  right — only the guard byte was wrong.
+- HEN hook sites `0x6a3e39`/`0x6a406a` PASS; patterns sit exactly at those
+  offsets (no base shift). `prison0`/`rootvnode`/`allproc` read as real kernel/
+  heap pointers; `sysent` ptr at `+8` as documented; 11 `k1404_*` function RVAs
+  all `push rbp; mov rbp,rsp`.
+
+**Scope:** proves the *kernel* patch table + data offsets for 14.04. Does NOT
+cover userland `SceShellCore`/`SceShellUI` HEN-payload patches (not in a kernel
+dump), nor hardware-run / `hen1404.bin` execution. This is the same dump the
+`.text`-patch contradiction ("VERIFIED" at `afterglow-g.js:180` vs "CARRIED
+UNVERIFIED" at `ps4_offsets.js:671`) was about — for the kernel sites it is now
+settled as VERIFIED. Re-check any time:
+`python -I verify_kern1404.py <path>/kernel-14.04.bin.gz`.
+
+---
+
 ## Also note (not wired in)
 
 - `patchset-1404.bin` (655 bytes, ends `c3`) is a standalone kernel-mode patch
@@ -206,9 +265,8 @@ fallback as a "workaround."
 6. Update `README_1404_STATUS.md` with real log output, replacing "never run".
 
 If the beacon reads `UNCHANGED`, the payload did not initialize → back to step 1.
-If the browser crashes before `[1]`, the WebKit gadget offsets are wrong for
-14.04 (inherited from 13.52, never verified) — dump `libSceNKWebKit.sprx` and
-diff `wk_expm1_builtin` / `wk_CSSFontFace_vtable`.
+If the browser crashes before `[1]`, it is **not** a wrong WebKit gadget — see
+"Gap 2 closed" below. It is a heap-groom miss; use `?autoprobe=1` / `?mem=1..5`.
 
 ---
 
@@ -217,6 +275,8 @@ diff `wk_expm1_builtin` / `wk_CSSFontFace_vtable`.
 | File | Change |
 |---|---|
 | `afterglow-g.js` | `HEN_HOOK_SITES` hook2 orig → `e8 41 36 f8 ff` (both FWs) |
+| `afterglow-g.js` | **2026-12-10:** `PATCHES[13]` (`0x01b7caf`) orig `0f82`→`0f85` — run-blocking typo; real kernel byte is JNE `0f85`, so `[7b]` aborted every 14.04 run. Found by `verify_kern1404.py`. |
+| `verify_kern1404.py` | new: read-only offline checker of all 15 `PATCHES`, HEN hook sites, kernel pointers + function prologues against a 14.04 kernel dump |
 | `afterglow-g.js` | added `padding: 0x0b3a300` to base `K`; `K_1404.padding = 0x0b3a258` |
 | `afterglow-g.js` | `teardown()` uses `K.padding` instead of hardcoded `0x0b3a300` |
 | `afterglow-g.js` | removed 14.02 fallback in preflight **and** payload load (14.04) |
@@ -226,5 +286,6 @@ diff `wk_expm1_builtin` / `wk_CSSFontFace_vtable`.
 | `go.html`, `go-s.html`, `launch.js`, `launch.html`, `index.html` | `?v=phantom1404f` + 14.04 branding |
 | `hen1404.bin` | rebuilt 2026-12-09: 515,328 B, sha256 `345f5598…`, embeds 14.04 offsets + hook RVAs |
 | `README_1404_STATUS.md` | documents all fixes + rebuilt hen1404.bin verification |
+| `README_1404_STATUS.md`, `HANDOFF.md` | 2026-12-10: Gap 2 (14.04 WebKit offsets) marked CLOSED with the 14.02↔14.04 byte-diff evidence; triage updated so a pre-kernel crash is treated as a heap-groom miss, not a wrong gadget |
 
 All edited JS files pass `node --check`. No runtime/hardware test performed.

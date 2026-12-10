@@ -483,7 +483,7 @@ let allDone = false,
         setTimeout(resolve, 0);
       });
 
-      const PRIMITIVE_LOUD = /FAIL|ERROR|THREW|RETRY|ABORT|PASS/i;
+      const PRIMITIVE_LOUD = /FAIL|ERROR|THREW|RETRY|ABORT|PASS|LENGTH|CLONE/i;
 
       primitiveStarted = true;
       const carrier = await establishPrimitive({
@@ -738,7 +738,7 @@ let allDone = false,
     await new Promise((r) => setTimeout(r, 0));
 
     primitiveStarted = true;
-    const PRIMITIVE_LOUD = /FAIL|ERROR|THREW|RETRY|ABORT|PASS/i;
+    const PRIMITIVE_LOUD = /FAIL|ERROR|THREW|RETRY|ABORT|PASS|LENGTH|CLONE/i;
     const carrier = await establishPrimitive({
       maxAttempts: ATTEMPTS,
       onEvent: (t, d, a) =>

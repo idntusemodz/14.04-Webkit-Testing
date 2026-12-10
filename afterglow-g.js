@@ -195,7 +195,7 @@ const PATCHES = [
   [0x01b7c62, "90e9",     "dlsym, first check (JNE near)",   "0f85"],
   [0x01b7c70, "90e9",     "dlsym, second check (JNE near)",  "0f85"],
   [0x01b7694, "90e9",     "load_prx (JE, validates 0x3b35c0)", "0f84"],
-  [0x01b7caf, "90e90000", "dlsym, open it to every caller",  "0f82"],
+  [0x01b7caf, "90e90000", "dlsym, open it to every caller",  "0f85"],
   [0x0628ac4, "eb00",     "self verification",               "7407"],
   [0x06293af, "eb00",     "delayed panic on suspend",        "7541"],
 ];
