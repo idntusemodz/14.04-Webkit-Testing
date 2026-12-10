@@ -64,6 +64,12 @@ function get_syscall(id) {
 
 async function exploit() {
   if (version.major < 14 || (version.major === 14 && version.minor <= 4)) {
+    const probe_mode = new URLSearchParams(location.search).get('probe') === '1';
+    if (probe_mode) {
+      await load_script('src/ps4/probe.js');
+      await probe_main();
+      return;
+    }
     await load_script('src/ps4/afterglow.js');
   } else {
     throw new Error(`${version} exploit is not supported !!`);
