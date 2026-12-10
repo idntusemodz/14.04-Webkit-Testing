@@ -85,31 +85,16 @@ async function main() {
       throw new Error(`Unsupported console ${version.console}`);
   }
 
-  // TEMP: kernel.js removed — probe-only path.
-  if (new URLSearchParams(location.search).get('probe') === '1') {
-    const _r = await fetch('src/ps4/probe.js');
-    if (!_r.ok) throw new Error(`HTTP ${_r.status}: probe.js prefetch`);
-    window._probe_blob = URL.createObjectURL(
-      new Blob([await _r.text()], {type: 'application/javascript'}));
-  }
-
-  await load_script('src/userland.js');
-  await userland_main();
-
-  if (window._probe_blob) {
-    // Minimal fn.* shims that kernel.js would normally define.
-    fn.open        = fn.open        || new NativeFunction(0x5,   'number');
-    fn.close       = fn.close       || new NativeFunction(0x6,   'number');
-    fn.ioctl       = fn.ioctl       || new NativeFunction(0x36,  'number');
-    fn.socket      = fn.socket      || new NativeFunction(0x61,  'number');
-    fn.setsockopt  = fn.setsockopt  || new NativeFunction(0x69,  'number');
-    fn.getsockopt  = fn.getsockopt  || new NativeFunction(0x76,  'number');
-    fn.getpid      = fn.getpid      || new NativeFunction(0x14,  'number');
-    fn.mmap        = fn.mmap        || new NativeFunction(0x1dd, 'bint');
-    fn.munmap      = fn.munmap      || new NativeFunction(0x49,  'number');
-    await load_script(window._probe_blob);
-    await probe_main();
-  }
+  // TEMP: no userland/ARW — just load probe.js blob and call probe_main().
+  // Tests whether blob URL script loading works at all pre-ARW.
+  const _r = await fetch('src/ps4/probe.js');
+  if (!_r.ok) throw new Error(`HTTP ${_r.status}: probe.js prefetch`);
+  const _probe_blob = URL.createObjectURL(
+    new Blob([await _r.text()], {type: 'application/javascript'}));
+  logger.info('probe blob created: ' + _probe_blob.slice(0, 40));
+  await load_script(_probe_blob);
+  logger.info('probe.js loaded — calling probe_main');
+  await probe_main();
 }
 
 logger.init();
