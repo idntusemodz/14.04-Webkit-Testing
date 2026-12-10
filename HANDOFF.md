@@ -221,6 +221,8 @@ diff `wk_expm1_builtin` / `wk_CSSFontFace_vtable`.
 | `afterglow-g.js` | `teardown()` uses `K.padding` instead of hardcoded `0x0b3a300` |
 | `afterglow-g.js` | removed 14.02 fallback in preflight **and** payload load (14.04) |
 | `jb-g.js` | `FROM_LANDING` accepts `go.html` / `go-s.html` |
+| `jb-g.js` | added `?autoprobe=1`: auto-cycles `?mem=1..5` heap profiles on a WebKit primitive miss (see below) |
+| `launch.js` | `DEST` adds `autoprobe=1` |
 | `go.html`, `go-s.html`, `launch.js`, `launch.html`, `index.html` | `?v=phantom1404f` + 14.04 branding |
 | `hen1404.bin` | rebuilt 2026-12-09: 515,328 B, sha256 `345f5598…`, embeds 14.04 offsets + hook RVAs |
 | `README_1404_STATUS.md` | documents all fixes + rebuilt hen1404.bin verification |

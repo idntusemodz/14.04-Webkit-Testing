@@ -107,6 +107,22 @@ The previous 293,532-byte file (sha256 `0aaccf0b…`, backed up as `hen1404.bin.
 | `[hen-beacon] UNCHANGED` on both hook sites | `hen1404.bin` did not initialize | Check `hen1404.bin` was built for 14.04 offsets; rebuild from yxbxO/ps4-hen `1404.c`. Do **not** fall back to `hen1402_184.bin`. |
 | `[hen-beacon] UNREADABLE` | Kernel interface lost after teardown | Bug — k object should survive teardown; file an issue |
 | Console freezes after `[8]` | Patch RVA hit live code at wrong point | Reboot; check `PATCHES` table against 14.04 kernel binary |
+| `[core] NORMAL-CLONE-MISS` on every manual try | WebKit heap groom missing for this console's heap state | Automatic with `?autoprobe=1` (now on by default from the landing page); see below |
+
+### Autoprobe (`?autoprobe=1`)
+
+A `normal-clone-miss` (and the other `[core]` groom misses) is a heap lottery,
+**not** a wrong `wk_*` offset — the miss fires before `PRIMITIVE-OK`, so no
+kernel offset is even consulted. The groom either lands or it doesn't for a
+given heap layout. `?autoprobe=1` walks the `?mem` heap profiles **1 → 5**
+automatically on such a miss, reloading onto the next profile so the user does
+not have to retry by hand. It only retries a failure that actually reached the
+WebKit primitive and did not clear it; a preflight refusal or a failure *after*
+the primitive is **not** reloaded (the kernel may already be modified). The
+ladder index lives in `sessionStorage["jb1404-autoprobe-mem"]` and is cleared on
+primitive success and when the ladder is exhausted (mem=5), after which the
+normal retry notice appears. On reload the autoprobe URL strips any `?g=`
+overrides so the profile sizes actually take effect.
 
 ---
 

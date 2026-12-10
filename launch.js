@@ -8,7 +8,9 @@
   "use strict";
 
   const COUNTDOWN_SEC = 0; // deliberately no automatic exploit launch
-  const DEST = "launch.html?v=phantom1404f&log=1&afterglow=run&mode=kpstep&g=drain:16&g=drainsz:0x4000";
+  // autoprobe=1: if the WebKit primitive misses, jb-g.js reloads through the
+  // ?mem=1..5 heap profiles on its own instead of asking the user to retry.
+  const DEST = "launch.html?v=phantom1404f&log=1&afterglow=run&mode=kpstep&autoprobe=1&g=drain:16&g=drainsz:0x4000";
 
   const countEl = document.getElementById("count"); // <p class="status" id="count">
   const content = document.querySelector(".content");

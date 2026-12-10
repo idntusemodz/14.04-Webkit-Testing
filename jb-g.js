@@ -11,6 +11,62 @@ let passCount = 0,
 let armedEver = false;
 const params = new URLSearchParams(location.search);
 
+/* ── Autoprobe (?autoprobe=1) ──────────────────────────────────────────────
+   A WebKit primitive failure ("normal-clone-miss" and friends) is a heap
+   lottery, not a wrong offset: the same page that misses may land with a
+   different heap profile. Rather than make the user reload by hand, this
+   walks the ?mem profiles 1..5 automatically. The ladder index lives in
+   sessionStorage so it survives the reload; it is cleared on primitive
+   success and when the ladder is exhausted. Only a failure that actually
+   reached the primitive is retried -- a preflight refusal or an unsupported
+   browser would reload forever for nothing. */
+const AUTOPROBE = params.get("autoprobe") === "1";
+const AUTOPROBE_KEY = "jb1404-autoprobe-mem";
+const AUTOPROBE_LAST = 5;
+let primitiveStarted = false;
+let primitiveOk = false;
+
+function autoprobeMem() {
+  try {
+    const v = parseInt(sessionStorage.getItem(AUTOPROBE_KEY) || "", 10);
+    return Number.isFinite(v) ? v : 0;
+  } catch (e) {
+    return 0;
+  }
+}
+function autoprobeStore(n) {
+  try { sessionStorage.setItem(AUTOPROBE_KEY, String(n)); } catch (e) {}
+}
+function autoprobeClear() {
+  try { sessionStorage.removeItem(AUTOPROBE_KEY); } catch (e) {}
+}
+/* Reload onto the next ?mem profile. The profile sizes only take effect if
+   the ?g= overrides are gone, so the URL is rebuilt with those stripped and
+   everything else (log, afterglow, mode, key cookie) preserved. */
+function autoprobeNext() {
+  const cur = autoprobeMem();
+  if (cur >= AUTOPROBE_LAST) {
+    autoprobeClear();
+    return false;
+  }
+  const next = cur + 1;
+  autoprobeStore(next);
+  let url = null;
+  try {
+    const u = new URL(location.href);
+    u.searchParams.delete("g");
+    u.searchParams.set("mem", String(next));
+    u.searchParams.set("autoprobe", "1");
+    url = u.toString();
+  } catch (e) {}
+  mark("AUTOPROBE-RELOAD", "mem=" + next + "/" + AUTOPROBE_LAST);
+  if (!url) return false;
+  setTimeout(function () {
+    try { location.replace(url); } catch (e) {}
+  }, 400);
+  return true;
+}
+
 /* The retry notice. Two things lead here: the chain throws, or it stalls
    without a word. The watchdog covers the second case. It cannot fire when
    the whole WebProcess is gone -- then the screen stays as it is -- but in
@@ -38,6 +94,10 @@ const WATCHDOG_MS = 45000;
 const watchdog = setInterval(function () {
   if (Date.now() - lastMark > WATCHDOG_MS) {
     try { clearInterval(watchdog); } catch (e) {}
+    // A stalled primitive is the same safe-to-reload case as a thrown miss:
+    // nothing in the kernel has been touched. Advance the profile ladder.
+    if (AUTOPROBE && primitiveStarted && !primitiveOk && autoprobeNext())
+      return;
     showRetry();
   }
 }, 5000);
@@ -404,6 +464,9 @@ let allDone = false,
     }
     const fwKey = key || "unknown";
 
+    if (AUTOPROBE && autoprobeMem() > 0)
+      mark("AUTOPROBE-RESUME", "mem=" + autoprobeMem() + "/" + AUTOPROBE_LAST);
+
     // How many tries the WebKit stage gets. An attempt costs nothing in the
     // kernel -- this stage is a userland UAF in JavaScript, and a miss is
     // simply repeated. About one in three lands, so a low ceiling gives up on
@@ -422,6 +485,7 @@ let allDone = false,
 
       const PRIMITIVE_LOUD = /FAIL|ERROR|THREW|RETRY|ABORT|PASS/i;
 
+      primitiveStarted = true;
       const carrier = await establishPrimitive({
         maxAttempts: ATTEMPTS,
         onEvent: function (tag, detail, attempt) {
@@ -455,7 +519,7 @@ let allDone = false,
         return value.hi > 0 && (value.low & 0x3fff) === 0;
       };
 
-      const primitiveOk = aligned(webkitBase);
+      const primitivePass = aligned(webkitBase);
 
       try {
         const errorFn = pp.read8(
@@ -481,11 +545,11 @@ let allDone = false,
 
       mark(
         "PRIMITIVE-ONLY",
-        primitiveOk ? "PASS" : "FAIL",
+        primitivePass ? "PASS" : "FAIL",
       );
 
       allDone = true;
-      finishUI(primitiveOk);
+      finishUI(primitivePass);
       return;
     }
 
@@ -673,6 +737,7 @@ let allDone = false,
     state("running the primitive...", "warn");
     await new Promise((r) => setTimeout(r, 0));
 
+    primitiveStarted = true;
     const PRIMITIVE_LOUD = /FAIL|ERROR|THREW|RETRY|ABORT|PASS/i;
     const carrier = await establishPrimitive({
       maxAttempts: ATTEMPTS,
@@ -684,6 +749,8 @@ let allDone = false,
     });
     installWindowP(carrier, { promote: false });
     if (!window.p) throw new Error("window.p was not installed");
+    primitiveOk = true;
+    if (AUTOPROBE) autoprobeClear();
     p = window.p;
     mark(
       "PAIR-STATUS",
@@ -1076,6 +1143,15 @@ let allDone = false,
   } catch (eOuter) {
     try { mark("JB-THREW", (eOuter && eOuter.message) || String(eOuter)); } catch (e) {}
     try { clearInterval(watchdog); } catch (e) {}
+    // Autoprobe: only a failure that reached (and did not clear) the WebKit
+    // primitive is retried. That stage is a userland UAF -- nothing in the
+    // kernel was touched -- so a reload onto the next heap profile is safe.
+    // A failure AFTER the primitive is NOT reloaded: the kernel may already
+    // be modified and re-entering the chain could double-apply it.
+    if (AUTOPROBE && primitiveStarted && !primitiveOk) {
+      if (autoprobeNext()) return;
+      mark("AUTOPROBE-EXHAUSTED", "all mem profiles failed; reboot the console");
+    }
     // Put it on the television. A failure in the WebKit stage touched
     // NOTHING -- no apm unit spent, no kernel byte written. Reopening the
     // browser is enough; rebooting the console would waste a cycle.
