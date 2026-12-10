@@ -85,13 +85,10 @@ async function main() {
       throw new Error(`Unsupported console ${version.console}`);
   }
 
-  // Fetch probe.js source text before ARW — post-ARW <script> tags never
-  // fire onload (ARW corrupts WebKit's script-load machinery entirely).
-  // After ARW, (0,eval) executes the source: function declarations become
-  // global, so probe_main() is accessible without any network or script tag.
-  const _pr = await fetch('src/ps4/probe.js');
-  if (!_pr.ok) throw new Error(`HTTP ${_pr.status}: probe.js prefetch`);
-  window._probe_src = await _pr.text();
+  // Load probe.js PRE-ARW via normal load_script — works fine before ARW.
+  // probe.js only defines functions; fn.* refs resolve at call time, not load
+  // time, so loading before ARW is safe and avoids all post-ARW script issues.
+  await load_script('src/ps4/probe.js');
 
   await load_script('src/userland.js');
   await userland_main();
@@ -107,9 +104,6 @@ async function main() {
   fn.mmap       = fn.mmap       || new NativeFunction(0x1dd, 'bint');
   fn.munmap     = fn.munmap     || new NativeFunction(0x49,  'number');
 
-  // eval in global scope: function decls (probe_open/socket/kqueue/probe_main)
-  // all become global — no script tag, no network, no onload needed.
-  (0, eval)(window._probe_src);
   await probe_main();
 }
 
