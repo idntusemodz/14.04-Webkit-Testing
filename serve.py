@@ -1,0 +1,87 @@
+"""
+serve.py -- local dev server for PS4_1404_pub
+  GET  /*         -> static files, no-cache headers
+  POST /log       -> print every line to console in real time
+  POST /ag_log    -> same (keeps legacy fetch hook working too)
+
+Usage (from PS4_1404_pub folder):
+  python serve.py
+
+Then on the PS4: http://192.168.1.171:8080/launch.html
+"""
+
+import os, threading
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+from datetime import datetime
+
+PC_IP   = "192.168.1.171"
+PORT    = 8080
+LOG_LOCK = threading.Lock()
+
+def ts():
+    return datetime.now().strftime("%H:%M:%S.%f")[:-3]
+
+class Handler(SimpleHTTPRequestHandler):
+    def end_headers(self):
+        self.send_header("Cache-Control", "no-store, no-cache, must-revalidate, max-age=0")
+        self.send_header("Pragma", "no-cache")
+        self.send_header("Expires", "0")
+        self.send_header("Access-Control-Allow-Origin", "*")
+        super().end_headers()
+
+    def do_OPTIONS(self):
+        self.send_response(204)
+        self.send_header("Access-Control-Allow-Origin", "*")
+        self.send_header("Access-Control-Allow-Methods", "POST, GET, OPTIONS")
+        self.send_header("Access-Control-Allow-Headers", "Content-Type")
+        self.end_headers()
+
+    def do_POST(self):
+        length = int(self.headers.get("Content-Length", 0))
+        body = self.rfile.read(length).decode("utf-8", errors="replace") if length else ""
+
+        if self.path.startswith("/ag_log") and not body:
+            from urllib.parse import urlparse, parse_qs
+            qs = parse_qs(urlparse(self.path).query)
+            body = qs.get("m", [""])[0]
+
+        with LOG_LOCK:
+            print(f"[{ts()}] {body}", flush=True)
+
+        self.send_response(204)
+        self.send_header("Access-Control-Allow-Origin", "*")
+        self.end_headers()
+
+    def do_GET(self):
+        if self.path.startswith("/ag_log"):
+            from urllib.parse import urlparse, parse_qs
+            qs = parse_qs(urlparse(self.path).query)
+            msg = qs.get("m", [""])[0]
+            with LOG_LOCK:
+                print(f"[{ts()}] {msg}", flush=True)
+            self.send_response(204)
+            self.send_header("Access-Control-Allow-Origin", "*")
+            self.end_headers()
+            return
+        super().do_GET()
+
+    def send_error(self, code, message=None, explain=None):
+        with LOG_LOCK:
+            print(f"[{ts()}] 404 {self.path}", flush=True)
+        super().send_error(code, message, explain)
+
+    def log_message(self, fmt, *args):
+        pass  # silence normal 200 access log
+
+
+if __name__ == "__main__":
+    os.chdir(os.path.dirname(os.path.abspath(__file__)))
+    srv = ThreadingHTTPServer(("0.0.0.0", PORT), Handler)
+    print(f"serving {os.getcwd()}")
+    print(f"PS4 → http://{PC_IP}:{PORT}/launch.html")
+    print(f"logs stream here | 404s shown as '404 /path'")
+    print("-" * 60)
+    try:
+        srv.serve_forever()
+    except KeyboardInterrupt:
+        print("\nstopped")

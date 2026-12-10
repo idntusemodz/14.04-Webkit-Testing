@@ -1,0 +1,326 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8"/>
+  <meta name="viewport" content="width=device-width,initial-scale=1"/>
+  <title>PhantomHEN — iDntUseModz</title>
+  <link rel="stylesheet" href="style.css"/>
+  <style>
+    /* ══ PHANTOM GATE OVERLAY ══════════════════════════════════════════ */
+    #pwOverlay {
+      position: fixed; inset: 0; z-index: 999;
+      background: #000;
+      display: flex; flex-direction: column;
+      align-items: center; justify-content: center;
+      transition: opacity 0.6s;
+    }
+    #pwOverlay.fade-out { opacity: 0; pointer-events: none; }
+    #pwOverlay.hidden   { display: none; }
+
+    #pwCanvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+
+    .pw-inner {
+      position: relative; z-index: 2;
+      display: flex; flex-direction: column;
+      align-items: center; gap: 16px;
+    }
+
+    /* HUD corner brackets */
+    .hud-frame {
+      position: absolute;
+      width: 420px; height: 320px;
+      pointer-events: none;
+    }
+    .hud-frame::before, .hud-frame::after,
+    .hud-frame .br, .hud-frame .bl {
+      content: '';
+      position: absolute;
+      width: 28px; height: 28px;
+      border-color: #cc0000;
+      border-style: solid;
+    }
+    .hud-frame::before  { top: -1px;  left: -1px;  border-width: 2px 0 0 2px; }
+    .hud-frame::after   { top: -1px;  right: -1px; border-width: 2px 2px 0 0; }
+    .hud-frame .br      { bottom: -1px; right: -1px; border-width: 0 2px 2px 0; }
+    .hud-frame .bl      { bottom: -1px; left: -1px;  border-width: 0 0 2px 2px; }
+
+    /* Akatsuki cloud logo */
+    .gate-logo {
+      width: 72px; height: auto;
+      filter: drop-shadow(0 0 12px #cc000088) drop-shadow(0 0 28px #ff000044);
+      animation: logoPulse 2.4s ease-in-out infinite;
+    }
+    @keyframes logoPulse {
+      0%,100% { filter: drop-shadow(0 0 10px #cc000088) drop-shadow(0 0 24px #ff000044); }
+      50%     { filter: drop-shadow(0 0 22px #ff0000bb) drop-shadow(0 0 50px #ff000066); }
+    }
+
+    /* PhantomHEN title */
+    .pw-title {
+      margin: 0;
+      font: 900 44px/1 "Courier New", monospace;
+      color: #ff0000;
+      letter-spacing: 0.28em;
+      text-transform: uppercase;
+      text-shadow: 0 0 10px #ff0000, 0 0 30px #ff000066, 0 0 60px #ff000033;
+      animation: phantomPulse 2s ease-in-out infinite;
+    }
+    @keyframes phantomPulse {
+      0%,100% { text-shadow: 0 0 8px #ff1a1a, 0 0 20px #ff1a1a88, 0 0 40px #ff000044; }
+      50%     { text-shadow: 0 0 18px #ff1a1a, 0 0 42px #ff1a1aaa, 0 0 80px #ff000066; }
+    }
+
+    .pw-brand {
+      margin: 0;
+      font: 11px/1 "Courier New", monospace;
+      color: #cc0000;
+      letter-spacing: 0.5em;
+      text-transform: uppercase;
+      opacity: 0.8;
+    }
+
+    .pw-sub {
+      margin: 0;
+      color: #00ff41;
+      font: 12px/1 "Courier New", monospace;
+      letter-spacing: 0.18em;
+      text-shadow: 0 0 8px #00ff41;
+    }
+
+    /* input group */
+    .pw-input-wrap {
+      display: flex; flex-direction: column; align-items: center; gap: 10px;
+      width: 300px;
+    }
+    #pwInput {
+      width: 100%; padding: 12px 18px;
+      background: rgba(0,0,0,0.85);
+      border: 1px solid #cc000066;
+      color: #00ff41;
+      font: 15px/1 "Courier New", monospace;
+      letter-spacing: 0.12em;
+      outline: none; text-align: center;
+      caret-color: #ff1a1a;
+      transition: border-color 0.2s, box-shadow 0.2s;
+    }
+    #pwInput:focus {
+      border-color: #ff1a1a;
+      box-shadow: 0 0 12px #ff1a1a44, inset 0 0 10px #ff000011;
+    }
+
+    #pwBtn {
+      width: 100%; padding: 11px 0;
+      background: transparent;
+      border: 1px solid #cc0000;
+      color: #cc0000;
+      font: 700 12px/1 "Courier New", monospace;
+      letter-spacing: 0.3em;
+      text-transform: uppercase;
+      cursor: pointer;
+      transition: all 0.15s;
+      position: relative; overflow: hidden;
+    }
+    #pwBtn::before {
+      content: '';
+      position: absolute; inset: 0;
+      background: linear-gradient(90deg, transparent, #ff000022, transparent);
+      transform: translateX(-100%);
+      transition: transform 0.4s;
+    }
+    #pwBtn:hover::before { transform: translateX(100%); }
+    #pwBtn:hover { background: #cc000022; color: #ff0000; box-shadow: 0 0 20px #cc000055; }
+
+    #pwError {
+      color: #ff6666; font: 11px/1 "Courier New", monospace;
+      letter-spacing: 0.08em; min-height: 14px;
+      text-shadow: 0 0 6px #ff4444;
+    }
+
+    /* scan pulse line on gate */
+    .gate-scanpulse {
+      position: absolute; inset: 0; pointer-events: none;
+      background: linear-gradient(to bottom,
+        transparent 0%, rgba(255,0,0,0.03) 50%, transparent 100%);
+      animation: scanPulse 3s linear infinite;
+    }
+    @keyframes scanPulse {
+      0%   { background-position: 0 -100vh; }
+      100% { background-position: 0 100vh; }
+    }
+
+    /* credits */
+    .pw-credits {
+      position: absolute; bottom: 14px; right: 16px; z-index: 2;
+      list-style: none; margin: 0; padding: 0; text-align: right;
+    }
+    .pw-credits li {
+      font: 10px/1.9 "Courier New", monospace;
+      color: #666; letter-spacing: 0.05em;
+    }
+    .pw-credits li a { color: #cc0000; text-decoration: none; }
+    .pw-credits li a:hover { color: #ff0000; }
+    .led {
+      display: inline-block; width: 6px; height: 6px; border-radius: 50%;
+      background: #cc0000; margin-right: 6px; vertical-align: middle;
+      box-shadow: 0 0 5px #cc0000;
+      animation: ledBlink 1.2s step-start infinite;
+    }
+    .pw-credits li:nth-child(1) .led { animation-delay: 0.0s; }
+    .pw-credits li:nth-child(2) .led { animation-delay: 0.2s; }
+    .pw-credits li:nth-child(3) .led { animation-delay: 0.4s; }
+    .pw-credits li:nth-child(4) .led { animation-delay: 0.6s; }
+    .pw-credits li:nth-child(5) .led { animation-delay: 0.8s; }
+    .pw-credits li:nth-child(6) .led { animation-delay: 1.0s; }
+    @keyframes ledBlink { 0%,49%{opacity:1} 50%,100%{opacity:0} }
+
+    /* version tag bottom-left */
+    .pw-version {
+      position: absolute; bottom: 14px; left: 16px; z-index: 2;
+      font: 10px/1 "Courier New", monospace;
+      color: #333; letter-spacing: 0.08em;
+    }
+    .pw-version span { color: #cc0000; }
+  </style>
+</head>
+<body>
+  <!-- ══ GATE ══════════════════════════════════════════════════════════ -->
+  <div id="pwOverlay">
+    <canvas id="pwCanvas"></canvas>
+    <div class="gate-scanpulse"></div>
+
+    <div class="hud-frame"><span class="br"></span><span class="bl"></span></div>
+
+    <div class="pw-inner">
+      <img src="akatsuki.png" class="gate-logo" alt="Akatsuki"/>
+      <h1 class="pw-title">PhantomHEN</h1>
+      <p class="pw-brand">by iDntUseModz</p>
+      <p class="pw-sub">&gt;&gt; LOADING EXPLOIT HOST...</p>
+    </div>
+
+    <ul class="pw-credits">
+      <li><span class="led"></span>raw13g &mdash; exploit substrate</li>
+      <li><span class="led"></span>jordyidk &mdash; <a href="https://github.com/jordyidk/slopkit" target="_blank">slopkit</a></li>
+      <li><span class="led"></span>al-azif &mdash; <a href="https://github.com/al-azif/" target="_blank">github.com/al-azif</a></li>
+      <li><span class="led"></span>SiSTRo &mdash; ps4-hen foundation</li>
+      <li><span class="led"></span>TheFlow, ChendoChap, abc, AlAzif, LightningMods &mdash; kernel exploit lineage</li>
+      <li><span class="led"></span>iDntUseModz &mdash; PhantomHEN, theming, auth system</li>
+    </ul>
+    <p class="pw-version">FW <span>14.00 · 14.02 · 14.04</span> &nbsp;|&nbsp; PhantomHEN <span>v1.84</span></p>
+  </div>
+
+  <!-- ══ MAIN PAGE (shown after unlock) ═══════════════════════════════ -->
+  <canvas id="matrix"></canvas>
+  <div class="scanlines"></div>
+
+  <!-- particle canvas -->
+  <canvas id="particles" style="position:fixed;inset:0;width:100%;height:100%;z-index:0;pointer-events:none;"></canvas>
+
+  <!-- HUD corner elements -->
+  <div class="hud-tl"></div>
+  <div class="hud-tr"></div>
+  <div class="hud-bl"></div>
+  <div class="hud-br"></div>
+
+  <!-- side data strips -->
+  <div class="hud-left-strip">
+    <span>SYS</span><span>14.02</span><span>PWN</span><span>ARM</span><span>KRW</span>
+  </div>
+  <div class="hud-right-strip">
+    <span>EXP</span><span>ACT</span><span>HEN</span><span>PRX</span><span>RUN</span>
+  </div>
+
+  <div class="content">
+    <!-- Akatsuki logo above title -->
+    <img src="akatsuki.png" class="main-logo" alt="PhantomHEN"/>
+
+    <h1 class="title" data-text="PhantomHEN">PhantomHEN</h1>
+    <p class="brand-line">by <span class="author">iDntUseModz</span> &nbsp;·&nbsp; Akatsuki Clan ☁</p>
+    <p class="subtitle">&gt;&gt; PS4 KERNEL EXPLOIT &nbsp;·&nbsp; FW 14.00 &amp; 14.02 &amp; 14.04</p>
+    <p class="status" id="count">[ INITIALIZING... ]</p>
+  </div>
+
+  <script>
+  (function(){
+    "use strict";
+
+    /* ── gate canvas (red matrix rain) ─────────────────────────── */
+    var cvs = document.getElementById("pwCanvas");
+    var ctx = cvs.getContext("2d");
+    var cols, drops;
+    var CHARS = "アイウエオカキクケコサシスセソタチツテトナニヌネノハヒフヘホマミムメモヤユヨラリルレロワヲン01234567890ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+
+    function resizeMat(){ cvs.width=innerWidth; cvs.height=innerHeight; cols=Math.floor(cvs.width/16); drops=[]; for(var i=0;i<cols;i++) drops[i]=Math.random()*-50; }
+    resizeMat(); addEventListener("resize",resizeMat);
+
+    function drawMat(){
+      ctx.fillStyle="rgba(0,0,0,0.055)"; ctx.fillRect(0,0,cvs.width,cvs.height);
+      for(var i=0;i<cols;i++){
+        var ch=CHARS[Math.floor(Math.random()*CHARS.length)];
+        var y=drops[i]*16;
+        if(Math.random()<0.05) ctx.fillStyle="#ff0000";
+        else if(Math.random()<0.07) ctx.fillStyle="#ffffff";
+        else ctx.fillStyle=Math.random()<0.18?"#cc0000":"#550000";
+        ctx.font="13px 'Courier New',monospace";
+        ctx.fillText(ch,i*16,y);
+        if(y>cvs.height&&Math.random()>0.975) drops[i]=0;
+        drops[i]+=0.5;
+      }
+    }
+    var gTimer=setInterval(drawMat,38);
+
+    /* ── keyless: auto-unlock on load ──────────────────────────── */
+    var overlay = document.getElementById("pwOverlay");
+
+    function unlock(){
+      clearInterval(gTimer);
+      overlay.classList.add("fade-out");
+      setTimeout(function(){
+        overlay.classList.add("hidden");
+        startParticles();
+        var s1=document.createElement("script"); s1.src="matrix.js?v=phantom1404f";
+        document.body.appendChild(s1);
+        s1.onload=function(){
+          var s2=document.createElement("script"); s2.src="launch.js?v=phantom1404f";
+          document.body.appendChild(s2);
+        };
+      },800);
+    }
+    unlock();
+
+    /* ── particle system ────────────────────────────────────────── */
+    function startParticles(){
+      var pc=document.getElementById("particles");
+      var px=pc.getContext("2d");
+      pc.width=innerWidth; pc.height=innerHeight;
+      addEventListener("resize",function(){ pc.width=innerWidth; pc.height=innerHeight; });
+
+      var parts=[];
+      for(var i=0;i<60;i++){
+        parts.push({
+          x:Math.random()*pc.width, y:Math.random()*pc.height,
+          vx:(Math.random()-0.5)*0.4, vy:(Math.random()-0.5)*0.4,
+          r:Math.random()*1.5+0.5,
+          a:Math.random(),
+          col:Math.random()<0.6?"#cc0000":"#00ff41"
+        });
+      }
+
+      function animParts(){
+        px.clearRect(0,0,pc.width,pc.height);
+        parts.forEach(function(p){
+          p.x+=p.vx; p.y+=p.vy;
+          p.a+=0.008; if(p.a>1) p.a=0;
+          if(p.x<0) p.x=pc.width; if(p.x>pc.width) p.x=0;
+          if(p.y<0) p.y=pc.height; if(p.y>pc.height) p.y=0;
+          px.globalAlpha=Math.sin(p.a*Math.PI)*0.6;
+          px.fillStyle=p.col;
+          px.beginPath(); px.arc(p.x,p.y,p.r,0,Math.PI*2); px.fill();
+        });
+        requestAnimationFrame(animParts);
+      }
+      animParts();
+    }
+  })();
+  </script>
+</body>
+</html>

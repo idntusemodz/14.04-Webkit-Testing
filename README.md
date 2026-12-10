@@ -1,180 +1,121 @@
-<div align="center">
+# PS4 14.04 Webkit Jailbreak — PhantomHEN / Akatsuki
 
-<img src="logo.png" width="180" alt="iDntUseModz Logo"/>
-
-# 🎮 PS4 Media Player Jailbreak Exploit
-### **Made by iDntUseModz** 🔴
-
-> A research exploit targeting **PS4 Firmware 14.04** via the built-in Media Player (`becore.elf`)
-
-[![Status](https://img.shields.io/badge/Status-In%20Development-yellow?style=for-the-badge)](#)
-[![Target FW](https://img.shields.io/badge/Target-FW%2014.04-red?style=for-the-badge)](#)
-[![Author](https://img.shields.io/badge/Made%20by-iDntUseModz-darkred?style=for-the-badge)](#)
-
-</div>
+**Target:** PS4 Firmware 14.04 (also supports 14.00, 14.02)  
+**Method:** Browser-based WebKit exploit → afterglow kernel exploit → GoldHEN / PS4-HEN  
+**Status:** Static verification complete — hardware run pending
 
 ---
 
-## 🧠 What Is This?
+## What this is
 
-This project exploits an **Out-of-Bounds (OOB) write vulnerability** in the PS4's built-in Media Player application (`BECPLYR` / `becore.elf`).
+A browser-delivered PS4 jailbreak based on the **Akatsuki v3** / **PhantomHEN** framework, targeting firmware 14.04. The exploit chain:
 
-By crafting a specially made `.mkv` file with **75 Vorbis audio tracks**, we can hijack the media player's internal vtable, redirect code execution, and ultimately achieve **kernel-level access** — enabling a full PS4 jailbreak on **FW 14.04**.
-
-> ⚠️ **For educational and research purposes only.**
-> Made by **iDntUseModz** — all original research.
+1. Navigate to the hosted URL in the PS4 browser
+2. WebKit UAF exploit establishes read/write primitive
+3. Afterglow kernel exploit applies 15 kernel patches → uid 0 / jailbroken
+4. `hen1404.bin` payload installs HEN hooks for fPKG support
 
 ---
 
-## 🔥 How The Exploit Works
+## Files
+
+| File | Purpose |
+|---|---|
+| `index.html` / `go.html` / `go-s.html` | Entry pages (use `go.html` for quick launch) |
+| `launch.html` / `launch.js` | Exploit launcher |
+| `jb-g.js` | WebKit exploit chain (UAF → R/W primitive) |
+| `afterglow-g.js` | Kernel exploit + HEN payload loader |
+| `ps4_offsets.js` | Kernel offsets for all supported FWs (11.00–14.04) |
+| `hen1404.bin` | PS4-HEN payload built for 14.04 (515,328 bytes) |
+| `hen1402_184.bin` | PS4-HEN payload for 14.02 (do NOT use on 14.04) |
+| `core.js` / `int64.js` / `mem.js` | Exploit primitives |
+| `matrix.js` / `style.css` | UI |
+| `serve.py` | Local HTTP server for testing |
+
+---
+
+## Running it
 
 ```
-📄 Malicious .mkv file
-        │
-        ▼
-🎵 75 A_VORBIS tracks parsed by becore.elf
-        │
-        ▼ OOB write (slot 74 overflows array)
-🧱 outer_ctx[+0x308] = track_struct[74]
-        │
-        ▼ Fake vtable dispatch
-📌 vtable[33] → rbx = SPRAY_BASE (our heap spray blob)
-        │
-        ▼
-🎯 vtable[14] = call_rbx gadget in becore.elf
-        │
-        ▼
-💉 Shellcode executes at SPRAY_BASE
-        │
-        ▼
-🔓 mmap → open hen1404.bin → read → kernel exploit
-        │
-        ▼
-👑 GoldHEN 2.4 loaded — PS4 Jailbroken!
+python serve.py
+```
+
+Then on the PS4 (14.04), open the browser and navigate to `http://<your-pc-ip>:8000/go.html`.
+
+Alternatively run `START_HEN_1402_EXPERIMENTAL.bat` if present — it starts the server and prints the URL.
+
+---
+
+## Expected console output (success)
+
+```
+Akatsuki KERNEL PORT v4: FW 14.04
+[7b] kernel patch preflight PASS (14.04-verified): 15 original, 0 already matching
+[8]  15 of 15 kernel patches in place
+[9]  jailbroken, uid 0
+[p]  Attempting ps4-hen raw payload (hen1404.bin) for fw 14.04
+[hen-beacon] mountpfs_hook1 @ 0x6a3e39 HOOKED
+[hen-beacon] mountpfs_hook2 @ 0x6a406a HOOKED
+[hen-beacon] ALL 2/2 HEN hook sites confirmed ACTIVE on 14.04 -- HEN INITIALIZED
 ```
 
 ---
 
-## 📁 Project Structure
+## 14.04 fixes applied (2026-12-09)
 
-| File | Description |
-|------|-------------|
-| `exploit_gen2.py` | 🔧 Main MKV exploit generator |
-| `diag_exploit.py` | 📡 Diagnostic MKV with TCP callback (confirms execution) |
-| `kern_exploit_sc.py` | 💣 Kernel exploit shellcode (Afterglow UAF port for FW 14.04) |
-| `brute_listener.py` | 🎧 Persistent TCP listener — detects when exploit fires |
-| `gen_bruteforce.py` | 🔄 Generates ASLR bruteforce MKV set (128 files) |
-| `ps4_offsets_1402.js` | 📐 Verified WebKit ROP gadget offsets for FW 14.02 |
-| `brute_diag/` | 📂 64 diagnostic MKVs sweeping becore.elf load addresses |
-| `brute_spray/` | 📂 12 MKVs sweeping jemalloc SPRAY_BASE candidates |
+| Fix | File | Detail |
+|---|---|---|
+| HEN beacon false positive | `afterglow-g.js` | hook2 `orig` bytes corrected to `e8 41 36 f8 ff` |
+| Padding offset | `afterglow-g.js` | 14.04 needs `0x0b3a258`, not `0x0b3a300` |
+| Dangerous 14.02 fallback | `afterglow-g.js` | Removed — 14.02 HEN must never load on 14.04 |
+| Quick-launch shims | `jb-g.js` | `go.html` / `go-s.html` now accepted by referrer guard |
+| Cache-buster | all entry pages | Normalised to `?v=phantom1404f` |
 
----
-
-## ✅ Current Progress
-
-- [x] 🎯 OOB write trigger confirmed (75 Vorbis tracks → vtable hijack)
-- [x] 💀 `call rbx` gadget located in `becore.elf` at offset `0xa9ed`
-- [x] 🔬 WebKit ROP gadgets verified against real FW 14.02 binary
-- [x] 💣 Kernel exploit shellcode written (Afterglow UAF — `BOOTSTRAP_1404`)
-- [x] 🐛 Heap spray bug fixed (`blob[0x58]` = `SPRAY_BASE` for vtable[33] dispatch)
-- [ ] 🎯 Confirm correct `becore.elf` ASLR base address on FW 14.x
-- [ ] 🎯 Confirm correct `SPRAY_BASE` (jemalloc heap base for BECPLYR)
-- [ ] ✅ Full end-to-end test on FW 14.04
+Kernel offsets verified against mansoor0x/ps4-ps5-kernel-exploitation:
+- `swap_rbp` / stack pivot: `0x0a81418` ✓
+- `padding` (executable): `0x0b3a258` ✓
+- `prison0`: `0x0111fa18` ✓
 
 ---
 
-## 🛠️ Requirements
+## Kernel offsets (14.04)
 
-- 🐍 Python 3.8+
-- 🎮 PS4 on **FW 14.04** (target) or **FW 14.02** (testing)
-- 💾 USB drive (FAT32) with `hen1404.bin` at `/hen1404.bin`
-- 🌐 PS4 and PC on same LAN (for TCP diagnostic callback)
-
----
-
-## 🚀 Usage
-
-### 1️⃣ Generate a single exploit MKV
-```bash
-python exploit_gen2.py 0x802bc000 exploit.mkv
+```js
+anchor:    0x00e6c30
+swap_rbp:  0x0a81418
+prison0:   0x0111fa18
+rootvnode: 0x02136e90
+padding:   0x0b3a258
 ```
-Replace `0x802bc000` with the confirmed `becore.elf` base address.
 
-### 2️⃣ Generate ASLR bruteforce set (128 MKVs)
-```bash
-python gen_bruteforce.py
-```
-Outputs to `D:/Jailbreak/brute/`
-
-### 3️⃣ Run the diagnostic listener (PC side)
-```bash
-python brute_listener.py
-```
-Listens on port `9091`. When an MKV triggers shellcode, it prints the confirmed base address + diagnostic results.
-
-### 4️⃣ Play MKVs on PS4
-Put MKVs on USB → open PS4 Media Player → play files in order until listener gets a callback.
+Full offset table in `ps4_offsets.js` (FW 11.00–14.04).
 
 ---
 
-## 📡 Exploit Chain Details
+## hen1404.bin provenance
 
-### 🔴 Userland Stage
-| Component | Value |
-|-----------|-------|
-| Tracks needed | 75 × `A_VORBIS` |
-| OOB offset | `outer_ctx + 0x308` |
-| `call_rbx` gadget offset | `becore.elf + 0xa9ed` |
-| Vtable slot hijacked | Slot 14 (`+0x70`) |
-| Heap spray base | `SPRAY_BASE` (brute-forced) |
-| Blob size | `0x1000` bytes |
-
-### 🔴 Kernel Stage (Afterglow UAF)
-| Component | Value |
-|-----------|-------|
-| Bug type | knote UAF (pipe/kqueue) |
-| Bootstrap shellcode | `BOOTSTRAP_1404` (142 bytes) |
-| Patchset | `patchset-1404.bin` (655 bytes) |
-| HEN payload | `hen1404.bin` = GoldHEN 2.4b18.9 |
-| HEN load address | `0x926200000` |
+- Size: **515,328 bytes**
+- SHA256: `345f559871cde914b8d95c99f823708e9d86f792dcb8141424b14a09911e4d46`
+- Built from `yxbxO/ps4-hen` (main, genuine `1404.c`/`1404.h`)
+- Contains: `mountpfs_hook1 @ 0x6a3e39`, `mountpfs_hook2 @ 0x6a406a`, `sceSblPfsSetKeys @ 0x6276b0`
 
 ---
 
-## 🤝 Contributing
+## Status
 
-This project is **open to collaboration!** 🙌
+| Check | Result |
+|---|---|
+| JS syntax (`node --check`) | ✅ All 4 files pass |
+| 14.04 kernel offsets | ✅ Dump-verified (sha256:02a24fef) |
+| `hen1404.bin` hook RVAs | ✅ Both present as LE32 |
+| Referrer guard fix | ✅ |
+| Hardware run on 14.04 | ⏳ Pending |
 
-If you can help with any of the following, please open an issue or PR:
-
-- 🔍 **Reverse engineering** `becore.elf` on FW 14.04 to confirm gadget offsets
-- 🧠 **PS4 jemalloc internals** — finding heap base for FW 14.x BECPLYR process
-- 💣 **Kernel exploit** refinement for FW 14.04
-- 🧪 **Testing** on a physical FW 14.04 console
-
----
-
-## ⚡ Technical Background
-
-The PS4 runs **Orbis OS** — a modified FreeBSD 9 (x86-64).
-
-`becore.elf` is the core Media Player engine. It parses Matroska/MKV containers and manages codec state via vtable-dispatched C++ objects. The 75-track OOB write corrupts an adjacent codec context object's vtable pointer, redirecting virtual dispatch into our controlled spray buffer.
-
-Kernel exploitation uses the **Afterglow** knote UAF chain, ported to FW 14.04 with verified MSR/LSTAR offsets.
+See `HANDOFF.md` and `README_1404_STATUS.md` for full technical details and failure triage.
 
 ---
 
-## 📜 Disclaimer
+## References
 
-> This project is provided for **educational and security research purposes only.**
-> Do not use on hardware you do not own.
-> **Made by iDntUseModz** — independent security research.
-
----
-
-<div align="center">
-
-<img src="logo.png" width="80" alt="iDntUseModz"/>
-
-**Made by iDntUseModz** 🔴 | PS4 Security Research
-
-</div>
+- [mansoor0x/ps4-ps5-kernel-exploitation](https://github.com/mansoor0x/ps4-ps5-kernel-exploitation) — kernel exploitation methodology, confirms 14.04 offsets
+- [yxbxO/ps4-hen](https://github.com/yxbxO/ps4-hen) — HEN source (hen1404.bin built from this)
