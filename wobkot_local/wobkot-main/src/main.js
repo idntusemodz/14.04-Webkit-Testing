@@ -85,17 +85,25 @@ async function main() {
       throw new Error(`Unsupported console ${version.console}`);
   }
 
-  // Pre-fetch probe.js BEFORE ARW so post-ARW eval() needs no network call.
+  // Pre-fetch scripts into blob: URLs before ARW so post-ARW load_script()
+  // reads from memory with zero network — avoids the post-ARW network hang.
+  {
+    const _r = await fetch('src/kernel.js');
+    if (!_r.ok) throw new Error(`HTTP ${_r.status}: kernel.js prefetch`);
+    window._kernel_blob = URL.createObjectURL(
+      new Blob([await _r.text()], {type: 'application/javascript'}));
+  }
   if (new URLSearchParams(location.search).get('probe') === '1') {
     const _r = await fetch('src/ps4/probe.js');
     if (!_r.ok) throw new Error(`HTTP ${_r.status}: probe.js prefetch`);
-    window._probe_src = await _r.text();
+    window._probe_blob = URL.createObjectURL(
+      new Blob([await _r.text()], {type: 'application/javascript'}));
   }
 
   await load_script('src/userland.js');
   await userland_main();
 
-  await load_script('src/kernel.js');
+  await load_script(window._kernel_blob);
   await kernel_main();
 }
 

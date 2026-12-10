@@ -66,11 +66,7 @@ async function exploit() {
   if (version.major < 14 || (version.major === 14 && version.minor <= 4)) {
     const probe_mode = new URLSearchParams(location.search).get('probe') === '1';
     if (probe_mode) {
-      if (window._probe_src) {
-        (0, eval)(window._probe_src);
-      } else {
-        await load_script('src/ps4/probe.js');
-      }
+      await load_script(window._probe_blob || 'src/ps4/probe.js');
       await probe_main();
       return;
     }
