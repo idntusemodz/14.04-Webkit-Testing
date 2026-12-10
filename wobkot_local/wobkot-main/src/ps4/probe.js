@@ -30,6 +30,8 @@ async function probe_main() {
     '/dev/deci3p',
     '/dev/dipsw',
     '/dev/gc',
+    '/dev/dce',
+    '/dev/dce0',
     '/dev/icc_configuration',
     '/dev/kd',
     '/dev/null',
