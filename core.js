@@ -958,7 +958,13 @@ function loadHistoryCritical() {
 
     // Accept any length that's clearly corrupted (>uncorrupted 0x10000).
     // EXPECTED_LENGTH=0x50001 is 13.52-specific; 14.04 heap gives a different ptr prefix.
-    emit("LENGTH-CHECK", `actual=${compositionLength}-expected=${EXPECTED_LENGTH}`);
+    emit(
+      "LENGTH-CHECK",
+      `actual=${compositionLength}` +
+        `-expected=${EXPECTED_LENGTH}` +
+        `-uncorrupted=65536` +
+        `-diverged=${compositionLength !== 65536}`,
+    );
     // run33: length gate bypassed — expose clone-miss vs downstream sub-reasons.
     // 65536 == uncorrupted outerGraph length; UAF fires when length >> 0x10000.
 
@@ -1508,6 +1514,7 @@ function reportComposition() {
       `rw=${rwHeaderOK}-holder=${holderHeaderOK}` +
         `-function=${functionHeaderOK}` +
         `-native-executable=${nativeExecutableHeaderOK}` +
+        `-arrlen=${compositionLength}-diverged=${compositionLength !== 65536}` +
         `-repeat=${pointersRepeated}-retry-safe=${retrySafe}` +
         `-identity=${identityResult}` +
         `-hex=${dumpHex(rwHeader, CELL_BYTES)}`,
