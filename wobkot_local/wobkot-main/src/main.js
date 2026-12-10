@@ -103,6 +103,13 @@ async function main() {
   await load_script('src/userland.js');
   await userland_main();
 
+  // Load probe.js BEFORE kernel.js so its function defs are in scope before
+  // kernel.js top-level code runs NativeFunction/Struct inits (which can
+  // corrupt the blob URL registry used by a later load_script call).
+  if (window._probe_blob) {
+    await load_script(window._probe_blob);
+    window._probe_preloaded = true;
+  }
   await load_script(window._kernel_blob);
   await kernel_main();
 }
