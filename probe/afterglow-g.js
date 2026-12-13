@@ -4187,15 +4187,18 @@ export function runFuzz(ctx) {
     return res;
   };
 
-  /* Every one of these Sony entry points takes a POINTER to a parameter block
-     (arg0 lands in rsi), never the values themselves, and a freshly created
-     object's id comes back in rax. The first hardware run passed plain
-     values, so the handler read them as addresses and bailed out with EINVAL.
-     Each block below mirrors the handler field for field; anything left
-     unset stays zero, so a field we guessed wrong makes the handler reject
-     early instead of following a bogus pointer. */
+  /* Sony syscall arguments travel in the ordinary six registers and the
+     handler reads them through the kernel's uap array -- arg0 at [uap+0],
+     arg1 at [uap+8], and so on. They do NOT take one pointer to a packed
+     struct, which is what the first two builds assumed. The hardware run
+     settled it: passing a block returned EINVAL while passing the name and
+     the attr as two separate arguments created the flag (id 98). So every
+     call below passes values, one per register, in the handler's own order.
+
+     A fresh object's id comes back in rax. A pblk() is still used where a
+     buffer is genuinely wanted (a name string, a copyout target), never as
+     an argument container. */
   const pblk = function (n) { return alloc(n); };
-  const setId = function (b, id) { mk.u32(b, 0, id); };
   /* The create calls copy a fixed 0x20 bytes out of the name pointer, so the
      string gets its own page-safe block rather than sitting at the end of a
      tight allocation. */
@@ -4208,10 +4211,8 @@ export function runFuzz(ctx) {
   const evfCase = function () {
     const res = {};
     const nm = nmblk("kp_evf_" + (Date.now() & 0xffff));
-    /* create: [0]=name ptr, [8]=attr word (0 is valid), [0x10]=user qword */
-    const at = pblk(0x20);
-    mk.ptr(at, 0, nm.at);
-    const c = mk.call(FZNR.evf_create, at.at);
+    /* create(name, attr): attr 0 is legal and leaves the flag unset. */
+    const c = mk.call(FZNR.evf_create, nm.at, 0);
     res.create = c.rv;
     if (c.rv < 0) {
       if (c.nostub) res.nostub = 1;
@@ -4220,27 +4221,22 @@ export function runFuzz(ctx) {
     }
     const id = c.rv >>> 0;
     res.id = id;
-    /* set/clear: [0]=id, [8]=mask as a qword */
-    const op = pblk(0x10); setId(op, id); mk.u32(op, 8, 1);
-    res.set = mk.call(FZNR.evf_set, op.at).rv;
-    res.clear = mk.call(FZNR.evf_clear, op.at).rv;
-    /* delete/close: [0]=id */
-    const one = pblk(0x10); setId(one, id);
-    res.del1 = mk.call(FZNR.evf_delete, one.at).rv;
-    res.del2 = mk.call(FZNR.evf_delete, one.at).rv;
-    res.close = mk.call(FZNR.evf_close, one.at).rv;
+    /* set/clear(id, value) */
+    res.set = mk.call(FZNR.evf_set, id, 1).rv;
+    res.clear = mk.call(FZNR.evf_clear, id, 0).rv;
+    /* delete/close(id) */
+    res.del1 = mk.call(FZNR.evf_delete, id).rv;
+    res.del2 = mk.call(FZNR.evf_delete, id).rv;
+    res.close = mk.call(FZNR.evf_close, id).rv;
     return res;
   };
 
   const osemCase = function () {
     const res = {};
     const nm = nmblk("kp_osem_" + (Date.now() & 0xffff));
-    /* create: [0]=name, [8]=attr, [0x10]=init count, [0x18]=max count */
-    const at = pblk(0x20);
-    mk.ptr(at, 0, nm.at);
-    mk.u32(at, 0x10, 0);
-    mk.u32(at, 0x18, 1);
-    const c = mk.call(FZNR.osem_create, at.at);
+    /* create(name, attr, init, max) -- four registers, so this case is also
+       the proof that the fourth argument arrives at all. */
+    const c = mk.call(FZNR.osem_create, nm.at, 0, 0, 1);
     res.create = c.rv;
     if (c.rv < 0) {
       if (c.nostub) res.nostub = 1;
@@ -4249,26 +4245,21 @@ export function runFuzz(ctx) {
     }
     const id = c.rv >>> 0;
     res.id = id;
-    /* post/trywait: [0]=id, [8]=count, which must be > 0 */
-    const op = pblk(0x10); setId(op, id); mk.u32(op, 8, 1);
-    res.post = mk.call(FZNR.osem_post, op.at).rv;
-    res.trywait = mk.call(FZNR.osem_trywait, op.at).rv;
-    /* delete/close: [0]=id */
-    const one = pblk(0x10); setId(one, id);
-    res.del1 = mk.call(FZNR.osem_delete, one.at).rv;
-    res.del2 = mk.call(FZNR.osem_delete, one.at).rv;
-    res.close = mk.call(FZNR.osem_close, one.at).rv;
+    /* post/trywait(id, count) */
+    res.post = mk.call(FZNR.osem_post, id, 1).rv;
+    res.trywait = mk.call(FZNR.osem_trywait, id, 1).rv;
+    res.del1 = mk.call(FZNR.osem_delete, id).rv;
+    res.del2 = mk.call(FZNR.osem_delete, id).rv;
+    res.close = mk.call(FZNR.osem_close, id).rv;
     return res;
   };
 
   const namedobjCase = function () {
     const res = {};
     const nm = nmblk("kp_no_" + (Date.now() & 0xffff));
-    /* create: [0]=name, [0x10]=type; the object is published under
-       0x1000|type, and delete passes that type back as a u16 at [8]. */
-    const at = pblk(0x20);
-    mk.ptr(at, 0, nm.at);
-    const c = mk.call(FZNR.namedobj_create, at.at);
+    /* create(name, attr, type); delete(id, type as a u16). Type 0 is the
+       only value we can justify without a header, so both calls agree on it. */
+    const c = mk.call(FZNR.namedobj_create, nm.at, 0, 0);
     res.create = c.rv;
     if (c.rv < 0) {
       if (c.nostub) res.nostub = 1;
@@ -4277,17 +4268,15 @@ export function runFuzz(ctx) {
     }
     const id = c.rv >>> 0;
     res.id = id;
-    const dl = pblk(0x10); setId(dl, id);
-    res.del1 = mk.call(FZNR.namedobj_delete, dl.at).rv;
-    res.del2 = mk.call(FZNR.namedobj_delete, dl.at).rv;
+    res.del1 = mk.call(FZNR.namedobj_delete, id, 0).rv;
+    res.del2 = mk.call(FZNR.namedobj_delete, id, 0).rv;
     return res;
   };
 
   const blockpoolCase = function () {
     const res = {};
-    /* open: [0]=flags dword; only 0x500000 may be set, so 0 is accepted. */
-    const fl = pblk(0x10);
-    const c = mk.call(FZNR.blockpool_open, fl.at);
+    /* open(flags): only 0x500000 may be set, so 0 is accepted. */
+    const c = mk.call(FZNR.blockpool_open, 0);
     res.open = c.rv;
     if (c.rv < 0) {
       if (c.nostub) res.nostub = 1;
@@ -4295,13 +4284,12 @@ export function runFuzz(ctx) {
       return res;
     }
     res.id = c.rv >>> 0;
-    /* map/unmap/move take {offset, size, ...} and check them against the
-       pool window, whose base userland cannot know, so a zeroed block is
+    /* map(offset, size, ..., ...) and friends check their numbers against the
+       pool window, whose base userland cannot know, so zeroed arguments are
        refused by the range test before any pointer is followed. */
-    const m = pblk(0x28);
-    res.map = mk.call(FZNR.blockpool_map, m.at).rv;
-    res.unmap = mk.call(FZNR.blockpool_unmap, m.at).rv;
-    res.move = mk.call(FZNR.blockpool_move, m.at).rv;
+    res.map = mk.call(FZNR.blockpool_map, 0, 0, 0, 0, 0).rv;
+    res.unmap = mk.call(FZNR.blockpool_unmap, 0, 0, 0).rv;
+    res.move = mk.call(FZNR.blockpool_move, 0, 0, 0, 0).rv;
     return res;
   };
 
@@ -4312,44 +4300,31 @@ export function runFuzz(ctx) {
     let tid = mk.g32(tidb, 0);
     if (!tid && sb.rv > 0) tid = sb.rv >>> 0;
     res.tid = tid;
-    /* get: [0]=tid dword, [8]=buffer the context is copied out to. The
-       suspend/resume pair is left out on purpose: aimed at our own thread
-       it would park the caller and look exactly like an oracle freeze.
-       The copyout is a fixed 0x4c0 bytes, so the buffer must cover it. */
+    /* get(tid, buffer): the copyout is a fixed 0x4c0 bytes, so the buffer
+       must cover it. The suspend/resume pair is left out on purpose: aimed
+       at our own thread it would park the caller and look exactly like an
+       oracle freeze. */
     const buf = alloc(0x500);
-    const p = pblk(0x20); setId(p, tid); mk.ptr(p, 8, buf.at);
-    res.get = mk.call(FZNR.thr_get_ucontext, p.at).rv;
-    const p2 = pblk(0x20); setId(p2, 0x7fffffff); mk.ptr(p2, 8, buf.at);
-    res.getBad = mk.call(FZNR.thr_get_ucontext, p2.at).rv;
+    res.get = mk.call(FZNR.thr_get_ucontext, tid, buf.at).rv;
+    res.getBad = mk.call(FZNR.thr_get_ucontext, 0x7fffffff, buf.at).rv;
     return res;
   };
 
   const vqallCase = function () {
     const res = {};
     const buf = alloc(0x100);
-    /* query_all: [0]=out buffer, [8]=bytes per entry (the handler caps it at
-       0x48), [0x10]=max entries, [0x18]=where the total count is written,
-       [0x20] must be 0x40000000. */
+    /* query_all(out buffer, bytes per entry (capped at 0x48), max entries,
+       count-out pointer, and a 0x40000000 tag that must be exact). */
     const cnt = alloc(8);
-    const p = pblk(0x28);
-    mk.ptr(p, 0, buf.at); mk.u32(p, 8, 0x48); mk.u32(p, 0x10, 1);
-    mk.ptr(p, 0x18, cnt.at); mk.u32(p, 0x20, 0x40000000);
-    res.vq = mk.call(FZNR.virtual_query_all, p.at).rv;
+    res.vq = mk.call(FZNR.virtual_query_all, buf.at, 0x48, 1, cnt.at, 0x40000000).rv;
     res.n = mk.g32(cnt, 0);
-    /* virtual_query: [0]=address, [8]=length, [0x10]=out buffer, [0x18]=out
-       length (capped at 0x48). Pointing it at our own heap keeps the walk
-       inside a mapping we know is there. */
+    /* virtual_query(address, length, out buffer, out length) pointed at our
+       own heap, so the walk stays inside a mapping we know is there. */
     const out = alloc(0x80);
-    const q = pblk(0x20);
-    mk.ptr(q, 0, buf.at); mk.u32(q, 8, 0x48);
-    mk.ptr(q, 0x10, out.at); mk.u32(q, 0x18, 0x48);
-    res.vq1 = mk.call(FZNR.virtual_query, q.at).rv;
-    /* mname: [0]=address, [8]=length, [0x10]=user buffer the kernel READS
-       0x20 bytes out of. Address 0 sits below the pool window, so this one
-       always lands on the range check. */
-    const m = pblk(0x20);
-    mk.u32(m, 8, 0x40); mk.ptr(m, 0x10, buf.at);
-    res.mname = mk.call(FZNR.mname, m.at).rv;
+    res.vq1 = mk.call(FZNR.virtual_query, buf.at, 0x48, out.at, 0x48).rv;
+    /* mname(address, length, user buffer the kernel READS 0x20 bytes from).
+       Address 0 sits below the pool window, so this lands on the range check. */
+    res.mname = mk.call(FZNR.mname, 0, 0x40, buf.at).rv;
     return res;
   };
 
@@ -4358,14 +4333,10 @@ export function runFuzz(ctx) {
     const o1 = alloc(0x20), o2 = alloc(0x20), o3 = alloc(0x20);
     /* set_uevt is a bare `xor eax,eax; ret` in 14.04 - nothing to pass. */
     res.uevt = mk.call(FZNR.set_uevt).rv;
-    /* utc/localtime take a block of {time, out ptr, out ptr, out ptr}; every
-       out pointer is optional, and a real timestamp keeps the timezone
-       lookup off its "no such zone" early exit. */
-    const t = pblk(0x20);
-    mk.u32(t, 0, 0x5f000000);
-    mk.ptr(t, 8, o1.at); mk.ptr(t, 0x10, o2.at); mk.ptr(t, 0x18, o3.at);
-    res.utc = mk.call(FZNR.utc_to_localtime, t.at).rv;
-    res.l2u = mk.call(FZNR.localtime_to_utc, t.at).rv;
+    /* utc/localtime(time, out, out, out); every out pointer is optional, and
+       a real timestamp keeps the timezone lookup off its "no such zone" exit. */
+    res.utc = mk.call(FZNR.utc_to_localtime, 0x5f000000, o1.at, o2.at, o3.at).rv;
+    res.l2u = mk.call(FZNR.localtime_to_utc, 0x5f000000, o1.at, o2.at, o3.at).rv;
     return res;
   };
 
@@ -4377,18 +4348,18 @@ export function runFuzz(ctx) {
     if (!tid && sb.rv > 0) tid = sb.rv >>> 0;
     const buf = alloc(0x80);
     res.tid = tid;
-    /* get_name: [0]=tid, [8]=out buffer; the kernel copies strlen+1 bytes */
-    const p = pblk(0x20); setId(p, tid); mk.ptr(p, 8, buf.at);
-    res.name = mk.call(FZNR.thr_get_name, p.at).rv;
-    /* chicken switches are OR-ed into the proc flags, so a zero word is the
-       only value that leaves the process untouched. */
-    const ck = pblk(0x10);
-    res.chicken = mk.call(FZNR.set_chicken_switches, ck.at).rv;
+    /* get_name(tid, out buffer); the kernel copies strlen+1 bytes. */
+    res.name = mk.call(FZNR.thr_get_name, tid, buf.at).rv;
+    /* chicken switches are OR-ed into the proc flags, so the argument is a
+       mask word -- 0 leaves the process untouched. Passing a buffer address
+       here would OR that address into the flags, which is why it is a number. */
+    res.chicken = mk.call(FZNR.set_chicken_switches, 0).rv;
     res.cpumode = mk.call(FZNR.cpumode_yield).rv;
-    /* get_phys_page_size: [0]=address, [8]=out qword ptr (must be non-NULL) */
-    const g = pblk(0x20); mk.ptr(g, 8, buf.at);
-    res.page = mk.call(FZNR.get_phys_page_size, g.at).rv;
-    res.ps = mk.g32(buf, 0);
+    /* get_phys_page_size(address, out qword); the address must be page
+       aligned or the handler refuses it with EPERM. */
+    const ps = alloc(8);
+    res.page = mk.call(FZNR.get_phys_page_size, 0x1000, ps.at).rv;
+    res.ps = mk.g32(ps, 0);
     return res;
   };
 
@@ -4417,18 +4388,15 @@ export function runFuzz(ctx) {
     return res;
   };
 
-  /* One-off diagnostic, not part of the numbered sweep.
-     The first run answered a lot and left one question: evf_create returns
-     EINVAL even with attr=0, which is impossible if the handler is really
-     reading our block -- every EINVAL path there is an attr or NULL-name
-     check. So either the block is not what the kernel reads, or the call
-     never reaches the handler. This version separates those two by calling
-     Sony entry points that take NO arguments and have a known answer:
-     if those answer, the handlers are reachable and the problem is the
-     argument; if they all come back 22, the call is being refused before
-     it arrives.
-     Every step prints its own line before it runs, so a step that never
-     finishes is named by the last line on the host. */
+  /* One-off diagnostic, not part of the numbered sweep. It is the ABI proof
+     the fuzzer rests on, so it stays after the sweep is fixed:
+       - a no-argument Sony call that must answer (is_in_sandbox -> 0 or 1)
+       - evf_create with a legal attr, then with a forbidden attr bit
+       - the same call in the old "one pointer to a struct" shape
+     If legal attr creates and forbidden attr is rejected, then arg1 really
+     is the attr and the register argument model is confirmed end to end.
+     Every step prints its line before it runs, so a step that never finishes
+     is named by the last line on the host. */
   const diagCase = function () {
     const res = {};
     const step = function (name, fn) {
@@ -4443,52 +4411,61 @@ export function runFuzz(ctx) {
       return { rv: r.rv, err: r.err, nostub: r.nostub ? 1 : 0 };
     };
 
-    /* A no-argument Sony syscall with a known answer. 585 is is_in_sandbox:
-       it reads the process flags and returns 0 or 1, never an error. */
+    /* 585 is_in_sandbox: reads the process flags, returns 0 or 1, never an
+       error. It proves the handler is reachable with no arguments at all. */
     step("sandbox", function () { return box(mk.call(585)); });
-    /* 647 get_sdk_compiled_version: returns the SDK version word, no args. */
-    step("sdkver", function () { return box(mk.call(647)); });
-    /* 676 cpumode_yield: returns 0 unconditionally, no args. */
-    step("yield", function () { return box(mk.call(676)); });
-    /* 643 set_chicken_switches with a zero mask changes nothing. */
-    step("chicken", function () {
-      const ck = pblk(0x10);
-      return box(mk.call(FZNR.set_chicken_switches, ck.at));
-    });
 
-    /* 677 get_phys_page_size: block is {addr, out ptr}. It writes 0x2000 to
-       the out pointer and returns 0, so it proves struct-in AND copyout. */
-    step("pagesize", function () {
-      const out = alloc(8);
-      const g = pblk(0x20);
-      mk.ptr(g, 8, out.at);
-      const r = mk.call(FZNR.get_phys_page_size, g.at);
-      return { rv: r.rv, err: r.err, ps: mk.g32(out, 0) };
+    /* 643 set_chicken_switches: ORs a mask into the proc flags, so 0 is the
+       only value that leaves the process untouched. */
+    step("chicken0", function () {
+      return box(mk.call(FZNR.set_chicken_switches, 0));
     });
 
     const nb = nmblk("kp_diag_" + (Date.now() & 0xffff));
-    const at = pblk(0x20);
-    mk.ptr(at, 0, nb.at);
 
-    step("layout", function () {
-      return { at: text(at.at), nm: text(nb.at),
-               at8: mk.g32(at, 8),
-               at0: "0x" + mk.g32(at, 4).toString(16).padStart(8, "0")
-                        + mk.g32(at, 0).toString(16).padStart(8, "0") };
+    /* Legal attr: this must create, and the id must come back in rax. */
+    let id = -1;
+    step("evfCreate", function () {
+      const r = mk.call(FZNR.evf_create, nb.at, 0);
+      if (r.rv >= 0) id = r.rv >>> 0;
+      return box(r);
     });
 
-    /* Two shapes for the same call. If the four-argument form succeeds the
-       kernel is taking separate values; if the block form succeeds it is
-       taking a pointer. One of them has to work. */
-    step("evfSep", function () {
-      return box(mk.call(FZNR.evf_create, nb.at, 0, 0, 0));
+    /* Forbidden attr bit 0x100 (the mask is 0xfffffecc). EINVAL here is the
+       proof that the second register really is the attr word. */
+    step("evfAttrBad", function () {
+      return box(mk.call(FZNR.evf_create, nb.at, 0x100));
     });
-    step("evfBlk", function () {
-      return box(mk.call(FZNR.evf_create, at.at));
+
+    /* The shape the earlier builds used. It must fail now, so a future
+       regression that "fixes" the block form shows up as a change. */
+    step("evfBlockShape", function () {
+      const at = pblk(0x20);
+      mk.ptr(at, 0, nb.at);
+      return box(mk.call(FZNR.evf_create, at.at, 0));
     });
-    step("evfBlk2", function () {
-      return box(mk.call(FZNR.evf_create, at.at, at.at));
+
+    /* Four registers in one call: osem_create(name, attr, init, max). A
+       created semaphore here proves arguments 3 and 4 arrive, which the
+       object cases depend on. */
+    step("osemCreate", function () {
+      const nm2 = nmblk("kp_diag_s_" + (Date.now() & 0xffff));
+      const r = mk.call(FZNR.osem_create, nm2.at, 0, 0, 1);
+      if (r.rv >= 0) res._osemId = r.rv >>> 0;
+      return box(r);
     });
+
+    if (res._osemId !== undefined) {
+      step("osemDelete", function () {
+        return box(mk.call(FZNR.osem_delete, res._osemId));
+      });
+      delete res._osemId;
+    }
+    if (id >= 0) {
+      step("evfDelete", function () {
+        return box(mk.call(FZNR.evf_delete, id));
+      });
+    }
     return res;
   };
 
