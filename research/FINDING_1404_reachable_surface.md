@@ -145,3 +145,8 @@ Offline, in order:
 2. Rank by "writes kernel-controlled data through a user-supplied address" —
    the only shape that yields a leak or a write primitive.
 3. Only then write a probe case, and only for the handlers that survive (2).
+
+**Done — see `FINDING_1404_untouched_handlers.md`.** All 24 were disassembled:
+none writes kernel data through an unvalidated user pointer. The only hardware
+write is `opmc_set_hw` (masked AMD MSRs `0xC0010230..6`); the only actions need
+a per-process `dynlib` context. The reachable ungated surface is closed.
