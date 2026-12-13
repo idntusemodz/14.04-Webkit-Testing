@@ -4310,7 +4310,7 @@ export function runFuzz(ctx) {
     const tidb = alloc(8);
     const sb = mk.call(S.thr_self, tidb.at);
     let tid = mk.g32(tidb, 0);
-    if (!tid && sb.rv > 0) tid = sb.rv;
+    if (!tid && sb.rv > 0) tid = sb.rv >>> 0;
     res.tid = tid;
     /* get: [0]=tid dword, [8]=buffer the context is copied out to. The
        suspend/resume pair is left out on purpose: aimed at our own thread
@@ -4374,7 +4374,7 @@ export function runFuzz(ctx) {
     const tidb = alloc(8);
     const sb = mk.call(S.thr_self, tidb.at);
     let tid = mk.g32(tidb, 0);
-    if (!tid && sb.rv > 0) tid = sb.rv;
+    if (!tid && sb.rv > 0) tid = sb.rv >>> 0;
     const buf = alloc(0x80);
     res.tid = tid;
     /* get_name: [0]=tid, [8]=out buffer; the kernel copies strlen+1 bytes */
@@ -4414,6 +4414,51 @@ export function runFuzz(ctx) {
     res.rv = r.rv;
     if (r.err !== undefined) res.err = r.err;
     if (r.nostub) res.nostub = true;
+    return res;
+  };
+
+  /* One-off diagnostic, not part of the numbered sweep. It answers a single
+     question: is a Sony handler being reached with the parameter block we
+     built, or is the block itself arriving wrong? Every call here is
+     read-only, so it is safe to re-run as often as we like. */
+  const diagCase = function () {
+    const res = {};
+    const fd = mk.open("/dev/null", 0);
+    res.openNull = fd;
+    mk.close(fd);
+    res.self = mk.call(S.thr_self).rv >>> 0;
+    const nb = nmblk("kp_diag_" + (Date.now() & 0xffff));
+    const at = pblk(0x20);
+    mk.ptr(at, 0, nb.at);
+    res.atLo = at.at.low >>> 0;
+    res.atHi = at.at.hi >>> 0;
+    res.nmLo = nb.at.low >>> 0;
+    res.at8 = mk.g32(at, 8);
+    let c = mk.call(FZNR.evf_create, at.at);
+    res.cre0 = c.rv;
+    if (c.err !== undefined) res.e0 = c.err;
+    mk.u32(at, 8, 1);
+    c = mk.call(FZNR.evf_create, at.at);
+    res.cre1 = c.rv;
+    if (c.err !== undefined) res.e1 = c.err;
+    if (c.rv >= 0) {
+      const d = pblk(0x10);
+      setId(d, c.rv >>> 0);
+      res.creDel = mk.call(FZNR.evf_delete, d.at).rv;
+    }
+    /* chicken switches returns 0 unconditionally, so a non-zero here means
+       the call never reached the handler at all. */
+    const ck = pblk(0x10);
+    res.chicken = mk.call(FZNR.set_chicken_switches, ck.at).rv;
+    /* virtual_query against our own buffer exercises the same struct-arg +
+       copyout path the object cases need. */
+    const out = alloc(0x80);
+    const q = pblk(0x20);
+    mk.ptr(q, 0, nb.at); mk.u32(q, 8, 0x48);
+    mk.ptr(q, 0x10, out.at); mk.u32(q, 0x18, 0x48);
+    c = mk.call(FZNR.virtual_query, q.at);
+    res.vq = c.rv;
+    if (c.err !== undefined) res.evq = c.err;
     return res;
   };
 
@@ -4477,6 +4522,14 @@ export function runFuzz(ctx) {
 
   let idx = pnum("step", 0);
   let name = pget("case", "");
+  if (name === "diag") {
+    A("fuzz  start case=diag");
+    const r = diagCase();
+    A("fuzz  result " + JSON.stringify(r));
+    A("fuzz  done case=diag");
+    out.case = "diag"; out.ok = true; out.result = r;
+    return out;
+  }
   if (!name && idx > 0) name = CASES[idx - 1] ? CASES[idx - 1].name : "";
   if (!name) { A("fuzz  no case -- pass step=1.." + CASES.length + " or case=list"); return out; }
   if (!idx) {
