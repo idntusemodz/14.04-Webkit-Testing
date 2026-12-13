@@ -289,12 +289,14 @@ of `0xc018800c..f` (table at `0x7c2f4c`), which does:
 ```
 0x2844f3:
   region = data[0x10] ; if (region > 2) return EINVAL
-  call [[0x1a5a170] + 0x38](region + 1, data + 8)
-  → data[8]  = start VA
-    data[0x10] = length
+  call [[0x1a5a170] + 0x38](region + 1, data, data + 8)
+  → data[0] = start VA
+    data[8] = length
 ```
 
-`IOCPARM_LEN(0xc018800c)` is 24 bytes, so both outputs fit.
+`IOCPARM_LEN(0xc018800c)` is 24 bytes, so both outputs fit. Note the handler
+passes `out_start = data` and `out_end = data + 8` (not `data+8`/`data+0x10`),
+so the answers land at offsets **0 and 8**.
 
 Because the register is global and writable from the sandbox, the probe now
 queries regions 0..2 with `0xc018800c`, picks the first *set* region, writes
