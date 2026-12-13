@@ -1,4 +1,4 @@
-afterglow 14.04 -- CAPABILITY PROBE p35 (testers)
+﻿afterglow 14.04 -- CAPABILITY PROBE p36 (testers)
 ================================================
 
 WHAT THIS DOES
@@ -691,3 +691,85 @@ The baseline "bad=" value is the whole result:
 If bad=e22, the dmem physical-memory API is live from the browser and the
 next step is a shaped, non-destructive map probe. If bad=e1 or e25, the last
 allowlisted device surface is closed and the device lane is genuinely done.
+
+===============================================================================
+UPDATE (p36): /dev/dmem0 map-by-VA command -- the last unknown
+
+WHAT CHANGED SINCE p35
+
+p35 answered the reachability question. On hardware:
+
+    probe dmioctl dmem0 bad=e22 q2=0x0 q15=0x0 q17=e2
+
+bad=e22 means dmem_ioctl ran AND passed its device-index test. The dispatch
+is live from the sandbox even though dmem mmap is still refused with EPERM.
+Since then every reachable dmem command has been decoded and all of them are
+self-scoped to the caller's own dmem object with no attacker-controlled
+length. One command is left:
+
+    0x80188008
+
+It is the only one that takes an address rather than a 2 MB object, so it is
+the last candidate for a memory primitive. Its handler validates:
+
+    offset = data[0]     16 KB aligned
+    size   = data[8]     16 KB aligned, >= 0
+    region = data[0x10]  <= 2
+    offset + size <= 0xfc00000000
+    ((0xfffffff000000000 + offset) >> 0x22) <= 0x3a
+
+then calls a vtable slot: [[0x1a22170]+0x30](region+1, offset, size).
+
+The second bound is the important one: it only passes for
+offset >= 0x1000000000. So `offset` is a dmem VIRTUAL address inside the
+aperture [0x1000000000, 0xfc00000000), not a physical address. The vtable is
+BSS (zero in the static image), so the callee can only be seen at runtime.
+
+WHAT IT DOES
+
+Opens /dev/dmem0 O_RDWR and climbs a six-step ladder, logging after each one
+so a freeze still names the last command tried:
+
+    r3     region 3          -> EINVAL before the call   (zero risk)
+    va0    offset 0          -> EINVAL before the call   (zero risk)
+    algn   offset 0x1000     -> EINVAL before the call   (zero risk)
+    szal   size 0x1000       -> EINVAL before the call   (zero risk)
+    z0     size 0            -> vtable call, zero length
+    z4k    size 0x4000       -> vtable call, 16 KB
+
+The four negatives provably never reach the vtable call. z0 exercises the
+dispatch with an empty range. z4k is the real question.
+
+RISK
+
+z0 and z4k call an unresolved kernel vtable slot. If it is not a mapper the
+console may freeze. A freeze is recoverable: power-cycle. Nothing is written
+to flash and HEN is never installed by the probe chain.
+
+HOW TO RUN IT
+
+    http://<PC-IP>:8000/probe/launch.html?key=<KEY>&log=1&afterglow=probe
+
+p36 runs automatically in the same pass as p14/p15/p16/p35.
+
+WHAT TO SEND BACK
+
+Every line starting with:
+
+    probe dmemmap
+
+The final summary line is:
+
+    probe dmemmap dmem0 r3=<x> va0=<x> algn=<x> szal=<x> z0=<x> z4k=<x>
+
+Reading it:
+
+  r3=va0=algn=szal=e22   expected -- the validation decode is correct.
+  z0=0x0                 the vtable slot ran and returned success with no range.
+  z4k=0x0                the slot ran and accepted a real 16 KB range. This is
+                         the interesting outcome: it means a sandboxed process
+                         can ask the dmem instance to act on a chosen VA.
+  z4k=e<something>       the slot ran and refused -- also useful, the errno
+                         names the check that stopped it.
+  console freezes at z4k the slot is not a plain mapper. Power-cycle and send
+                         the last "probe dmemmap step ..." line you saw.

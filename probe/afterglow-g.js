@@ -2627,6 +2627,90 @@ function probeDmemIoctl() {
   return parts;
 }
 
+/* ------------------------------- /dev/dmem0 map-by-VA command (p36)
+
+   p35 proved the dmem command dispatch is reachable from the sandbox
+   (bad=e22), even though dmem mmap is still refused with EPERM by gate3
+   (0x3b35c0). Every command audited since then is self-scoped to the
+   caller's own dmem object and takes no attacker-controlled length, so none
+   of them is a primitive. One command is left uncharacterised:
+
+     0x80188008   -> 0x284544   the only one that takes an address
+
+   Static decode of the handler:
+
+     offset = data[0]     qword, 16 KB aligned
+     size   = data[8]     qword, 16 KB aligned, >= 0
+     region = data[0x10]  dword, <= 2
+     require offset + size <= 0xfc00000000
+     require ((0xfffffff000000000 + offset) >> 0x22) <= 0x3a
+     call [[0x1a22170] + 0x30](region + 1, offset, size)
+
+   That second bound is the interesting one. It only passes for
+   offset >= 0x1000000000, so `offset` is a *dmem virtual address* inside the
+   aperture [0x1000000000, 0xfc00000000) -- the four direct-map bases
+   0x2000000000 / 0x2500000000 / 0x2600000000 / 0x3000000000 all live there.
+   It is NOT a physical offset, so this is not an obvious physmap.
+
+   The vtable global is BSS (zero in the static image), so the callee can
+   only be characterised at runtime. This probe therefore climbs a ladder:
+
+     r3     region 3            -> EINVAL before the call (zero risk)
+     va0    offset 0            -> EINVAL before the call (zero risk)
+     algn   offset 0x1000       -> EINVAL before the call (zero risk)
+     szal   size 0x1000         -> EINVAL before the call (zero risk)
+     z0     size 0              -> vtable call, zero length
+     z4k    size 0x4000         -> vtable call, 16 KB
+
+   The four negatives provably never reach the call, so if the console dies
+   on one of them the static decode is wrong, not the device. z0 exercises
+   the dispatch with no range; z4k is the real question. */
+const DMEM_MAP_CMD = 0x80188008;
+const DMEM_MAP = [
+  [0x2000000000, 0x4000, 3, "r3"],
+  [0x0,          0x4000, 0, "va0"],
+  [0x1000,       0x4000, 0, "algn"],
+  [0x2000000000, 0x1000, 0, "szal"],
+  [0x2000000000, 0x0,    0, "z0"],
+  [0x2000000000, 0x4000, 0, "z4k"],
+];
+
+/* offset/size can exceed 32 bits, so split them into two dwords instead of
+   relying on the host write8 path. */
+function dmBuf(off, size, region) {
+  const b = alloc(64);
+  b.u8.fill(0);
+  b.dv.setUint32(0x00, (off % 0x100000000) >>> 0, true);
+  b.dv.setUint32(0x04, Math.floor(off / 0x100000000) >>> 0, true);
+  b.dv.setUint32(0x08, (size % 0x100000000) >>> 0, true);
+  b.dv.setUint32(0x0c, Math.floor(size / 0x100000000) >>> 0, true);
+  b.dv.setUint32(0x10, region >>> 0, true);
+  return b;
+}
+
+function probeDmemMapCmd() {
+  const fd = sc(S.open, cstr("/dev/dmem0").at, 2).i32;
+  if (fd < 0) { say("probe dmemmap dmem0 O_RDWR failed e" + host().errno()); return; }
+  const parts = [];
+  for (let i = 0; i < DMEM_MAP.length; i++) {
+    const off = DMEM_MAP[i][0], size = DMEM_MAP[i][1];
+    const region = DMEM_MAP[i][2], name = DMEM_MAP[i][3];
+    const buf = dmBuf(off, size, region);
+    let rv;
+    try { rv = sc(S.ioctl, fd, DMEM_MAP_CMD, buf.at).i32; }
+    catch (e) { parts.push(name + "=threw"); continue; }
+    if (rv === -1) parts.push(name + "=e" + host().errno());
+    else parts.push(name + "=0x" + (rv >>> 0).toString(16));
+    /* log after every step so a freeze still names the last command tried */
+    say("probe dmemmap step " + name + " off=0x" + off.toString(16) +
+        " sz=0x" + size.toString(16) + " reg=" + region +
+        " -> " + parts[parts.length - 1]);
+  }
+  sc(S.close, fd);
+  say("probe dmemmap dmem0 " + parts.join(" "));
+  return parts;
+}
+
 function probeOpenCandidates() {
   const out = [];
   for (let i = 0; i < CANDIDATES.length; i++) {
@@ -3192,6 +3276,8 @@ export function probeAfterglow(ctx) {
   catch (e) { say("probe flip   threw " + (e && e.message)); }
   try { probeDmemIoctl(); }
   catch (e) { say("probe dmioctl threw " + (e && e.message)); }
+  try { probeDmemMapCmd(); }
+  catch (e) { say("probe dmemmap threw " + (e && e.message)); }
   try { probeCensus(); }
   catch (e) { say("probe census   threw " + (e && e.message)); }
   try { probeUngated(); }
