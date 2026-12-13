@@ -1,4 +1,4 @@
-# PS4 14.04 Webkit Jailbreak — PhantomHEN / Akatsuki
+﻿# PS4 14.04 Webkit Jailbreak — PhantomHEN / Akatsuki
 
 **Target:** PS4 Firmware 14.04 (also supports 14.00, 14.02)  
 **Method:** Browser-based WebKit exploit → afterglow kernel exploit → GoldHEN / PS4-HEN  
@@ -32,7 +32,7 @@ A browser-delivered PS4 jailbreak based on the **Akatsuki v3** / **PhantomHEN** 
 | `matrix.js` / `style.css` | UI |
 | `serve.py` | Local HTTP server for testing |
 | `research/` | Kernel escalation research, findings and probe write-ups (see below) |
-| `probe/` | **p15 capability probe** — open on the PS4 browser (no PC needed) |
+| `probe/` | **p16 capability probe** — open on the PS4 browser (no PC needed) |
 
 ---
 
@@ -136,7 +136,8 @@ Headline results:
 | AIO multi-wait mode-0 | ❌ patched |
 | `ffs_mount` overflow / CVE-2026-49415 / umtx | ❌ not portable |
 | `/dev/dce` ioctl `0x80088209` (knote) | ❌ hardcoded `return 0`; callee is a knlist drop |
-| **`/dev/dce` ioctl `0xc0588212`** | ⏳ **ungated create/destroy table — p15 probe shipped** |
+| `/dev/dce` ioctl `0xc0588212` | ❌ clean handle table — no double free (p15) |
+| **`/dev/dce` ioctl `0xc0308203`** | ⏳ **38 ungated flip sub-commands — p16 probe shipped** |
 
 Key structural fact: 14.04 enforces a **provenance gate** at syscall entry,
 keyed on `PT_DYNAMIC`. Dynamic SELFs (the WebKit content process) are gated;
@@ -145,12 +146,13 @@ dynamic process.
 
 Start with:
 
-- **[probe/](probe/)** — the live p15 probe. Open on the PS4 browser:
+- **[probe/](probe/)** — the live p16 probe. Open on the PS4 browser:
   `https://idntusemodz.github.io/14.04-Webkit-Testing/probe/`
 - [research/README.md](research/README.md) — index + executive summary
 - [research/SESSION_2026-12-12_SUMMARY.md](research/SESSION_2026-12-12_SUMMARY.md) — session narrative
 - [research/FINDING_1404_dce_ioctl.md](research/FINDING_1404_dce_ioctl.md) — p14 verdict + the create/destroy table
-- [research/PROBE_p15_dce_ctx.md](research/PROBE_p15_dce_ctx.md) — the open probe
+- [research/FINDING_1404_dce_flip.md](research/FINDING_1404_dce_flip.md) — the 38-command flip table
+- [research/PROBE_p16_flip_census.md](research/PROBE_p16_flip_census.md) — the open probe
 - [research/findings/](research/findings/) — individual write-ups
 
 ---

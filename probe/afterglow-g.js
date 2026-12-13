@@ -2386,20 +2386,22 @@ function probeGlycerin() {
    answer to "is this handler unsafe" -- that is the point of the probe. */
 const DCE_IOCTL = [
   [0,                    "ctrl0"],     /* baseline: invalid command */
-  [0x80088209,           "knote"],     /* UNGATED -> ca76f170 kern_event */
-  [0xc0488204,           "c3eb0a"],    /* UNGATED -> caba3eb0 */
-  [v(0x3fcf7dfd, 0xffffffff), "c3eb0b"], /* UNGATED -> caba3eb0 */
-  [v(0x3fcf7e00, 0xffffffff), "c3eb0c"], /* UNGATED -> caba3eb0 */
-  [v(0x3fcf7e01, 0xffffffff), "c3eb0d"], /* UNGATED -> caba3eb0 */
-  [v(0x3ffb7df6, 0xffffffff), "c3eb0e"], /* UNGATED -> caba3eb0 */
-  [v(0x3ffb7df7, 0xffffffff), "c3eb0f"], /* UNGATED -> caba3eb0 */
+  [0x80088209,           "knote"],     /* UNGATED -> ca76f170 kern_event (hardcoded 0) */
+  [0xc0488204,           "c3eb0a"],    /* UNGATED -> caba3eb0, needs data[0]^0xa5a5<=1 */
+  [0xc0308203,           "c3eb0b"],    /* UNGATED -> caba3eb0 -> caba57e0 flip table */
+  [0xc0308206,           "c3eb0c"],    /* UNGATED -> caba3eb0 submit */
+  [0xc0308207,           "c3eb0d"],    /* UNGATED -> caba3eb0 submit */
+  [0xc0308200,           "c3eb0e"],    /* -> caba3eb0, no match -> EINVAL */
+  [0xc03081ff,           "c3eb0f"],    /* -> caba3eb0, no match -> EINVAL */
+  [0xc004820a,           "c3eb10"],    /* -> caba3eb0, no match -> EINVAL */
+  [0xc0048209,           "c3eb11"],    /* -> caba3eb0, no match -> EINVAL */
   [0x80288208,           "c5ab9"],     /* -> cab95ab9 */
   [0xc004820d,           "g_b6b0"],    /* cred -> cab9b6b0 */
   [0xc0188213,           "g_2b10"],    /* cred -> caba2b10 */
   [0xc020820e,           "g_c120"],    /* cred -> cab9c120 */
   [0xc020820f,           "g_b960"],    /* cred -> cab9b960 */
-  [0xc0a8820c,           "c58fa"],     /* -> cab958fa */
-  [0xc0588212,           "c591f"],     /* -> cab9591f */
+  [0xc0a8820c,           "c58fa"],     /* -> cab958fa (cred inside) */
+  [0xc0588212,           "c591f"],     /* -> cab9591f, context table (p15: clean) */
   [0x40808214,           "g_37d0"],    /* cred -> caba37d0 */
   [0x8de88211,           "g_2f20"],    /* cred -> caba2f20 */
 ];
@@ -2508,6 +2510,75 @@ function probeDceCtx() {
   sc(S.close, fd);
   parts.push("created=" + (created ? "y" : "n"));
   say("probe dcectx " + parts.join(" "));
+  return parts;
+}
+
+/* ------------------------------ /dev/dce flip dispatcher census (p16)
+
+   p14 and p15 fired the NEGATED ioctl numbers at this branch, so it always
+   answered EINVAL. The kernel adds its constant to the command it is handed:
+
+        0xffffffff3fcf7dfd + cmd  ->  index 0..4, then bit-test 0x19
+
+   so the command that reaches the handler is the POSITIVE value, not the
+   constant. 0xc0308203 resolves to index 0 and lands in caba3eb0, which
+   forwards to 0xffffffffcaba57e0 -- a 38-entry sub-command dispatcher
+   selected by the low dword of the ioctl buffer:
+
+        sub = *(u32 *)data
+        if (sub > 0x25) return EINVAL
+        jmp  table[sub]                      -- 0xffffffffcaec1e5c
+
+   There is no credential check anywhere on that path. p16 does nothing but
+   walk the table: one ioctl per sub-command with a zeroed 64-byte payload,
+   the index logged BEFORE the call so a hang names the culprit. Nothing is
+   shaped, nothing is written outside our own buffer. Safe to re-run.
+
+   It then fires the three sibling commands that share caba3eb0's submit
+   body, with the 0xa5a5 magic their own validator demands:
+
+        0xc0308206 / 0xc0308207 / 0xc0488204     data[0] ^ 0xa5a5 <= 1
+*/
+function probeFlipCensus() {
+  const fd = sc(S.open, cstr("/dev/dce").at, 2).i32;
+  if (fd < 0) { say("probe flip dce O_RDWR failed e" + host().errno()); return null; }
+
+  const FLIP = 0xc0308203;
+  const parts = [];
+
+  function fire(tag, cmd, buf) {
+    let rv;
+    try { rv = sc(S.ioctl, fd, cmd, buf.at).i32; }
+    catch (e) { parts.push(tag + "=threw"); return; }
+    if (rv === -1) parts.push(tag + "=e" + host().errno());
+    else parts.push(tag + "=0x" + (rv >>> 0).toString(16));
+  }
+
+  /* control: sub-command 0x26 is out of range, must answer EINVAL */
+  {
+    const b = alloc(64); b.u8.fill(0); b.dv.setUint32(0, 0x26, true);
+    say("probe flip -> ctl 0x26");
+    fire("ctl", FLIP, b);
+  }
+
+  /* census: one ioctl per sub-command, zeroed payload */
+  for (let s = 0; s <= 0x25; s++) {
+    const b = alloc(64); b.u8.fill(0); b.dv.setUint32(0, s, true);
+    say("probe flip -> 0x" + s.toString(16).padStart(2, "0"));
+    fire("s" + s.toString(16).padStart(2, "0"), FLIP, b);
+  }
+
+  /* the three sibling submit commands, each with its own magic */
+  const sib = [[0xc0308206, "c206"], [0xc0308207, "c207"], [0xc0488204, "c204"]];
+  for (let i = 0; i < sib.length; i++) {
+    const b = alloc(0x1200); b.u8.fill(0);
+    b.dv.setUint16(0, 0xa5a5, true);
+    say("probe flip -> " + sib[i][1] + " magic=0xa5a5");
+    fire(sib[i][1], sib[i][0], b);
+  }
+
+  sc(S.close, fd);
+  say("probe flip " + parts.join(" "));
   return parts;
 }
 
@@ -3020,6 +3091,8 @@ export function probeAfterglow(ctx) {
   catch (e) { say("probe dioctl threw " + (e && e.message)); }
   try { probeDceCtx(); }
   catch (e) { say("probe dcectx threw " + (e && e.message)); }
+  try { probeFlipCensus(); }
+  catch (e) { say("probe flip   threw " + (e && e.message)); }
   try { probeCensus(); }
   catch (e) { say("probe census   threw " + (e && e.message)); }
   try { probeUngated(); }

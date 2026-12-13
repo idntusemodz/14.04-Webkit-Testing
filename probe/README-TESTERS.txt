@@ -1,4 +1,4 @@
-﻿afterglow 14.04 -- CAPABILITY PROBE p15 (testers)
+﻿afterglow 14.04 -- CAPABILITY PROBE p16 (testers)
 ================================================
 
 WHAT THIS DOES
@@ -432,3 +432,74 @@ RUN:
 
 Send back the whole log. The "probe dcectx" lines decide whether this
 ungated create/destroy table is the primitive we have been looking for.
+
+===============================================================================
+UPDATE (p16): p15 came back clean. The 0xc0588212 context table behaved exactly
+as designed -- create worked, a duplicate id returned EBUSY, one destroy freed
+it, a second destroy returned EINVAL. No double free. That lane is closed.
+
+BUT p15 exposed a mistake in my own command list, and it is a big one. The
+"0x3fcf7dfd / 0x3fcf7e00 ..." rows were WRONG. The kernel adds its constant to
+the command you hand it:
+
+    0xffffffff3fcf7dfd + cmd  ->  index 0..4, then bit-test 0x19
+
+so the command that actually reaches the handler is the POSITIVE value. I sent
+the constant itself, so every one of those rows just got EINVAL. That entire
+surface has never been touched.
+
+The real number is 0xc0308203. It lands in 0xffffffffcaba3eb0, which forwards
+to 0xffffffffcaba57e0 -- a 38-entry sub-command dispatcher selected by the low
+dword of the ioctl buffer:
+
+    sub = *(u32 *)data
+    if (sub > 0x25) return EINVAL
+    jmp table[sub]        (table at 0xffffffffcaec1e5c)
+
+NO credential check anywhere on that path. 0xc0308206 and 0xc0308207 reach the
+same function and are the flip-submit variants; 0xc0488204 is the third, and
+it additionally demands (data[0] ^ 0xa5a5) <= 1.
+
+Of the 38 handlers, five do copyin from userland with no credential check:
+0x06, 0x07, 0x08, 0x21, 0x25. The rest are gated or EINVAL stubs.
+
+WHAT p16 DOES -- NOTHING BUT A CENSUS
+
+It walks the table one sub-command at a time with a ZEROED 64-byte payload and
+records the return code for each. Nothing is shaped, nothing is submitted, and
+nothing is written outside our own buffer. It also fires the three sibling
+commands with their required 0xa5a5 magic and an all-zero payload.
+
+It logs the index BEFORE each call, so if the console hangs or panics, the last
+"probe flip -> 0x.." line names the exact handler that did it. That is itself
+the finding.
+
+NEW LINES
+
+    probe flip -> ctl 0x26
+    probe flip -> 0x00
+    probe flip -> 0x01
+    ...
+    probe flip -> 0x25
+    probe flip -> c206 magic=0xa5a5
+    probe flip -> c207 magic=0xa5a5
+    probe flip -> c204 magic=0xa5a5
+    probe flip ctl=e22 s00=.. s01=.. ... s25=.. c206=.. c207=.. c204=..
+
+  ctl   sub-command 0x26, out of range   -> e22 expected (proves the guard)
+  s00.. one per sub-command              -> 0x0 = handler ran, e22 = refused
+  c206  flip submit with magic           -> ? (never tested before)
+  c207  flip submit with magic           -> ?
+  c204  flip submit with magic           -> ?
+
+  The ones that answer 0x0 are the live ones. 0x06 / 0x07 / 0x08 / 0x21 / 0x25
+  are the interesting ones because they are ungated AND copyin.
+
+  The 38 calls can each block up to ~1 second waiting on the flip engine, so
+  this probe may take up to ~40 seconds. Let it finish.
+
+RUN:
+    http://<PC-IP>:8000/launch.html?log=1&afterglow=probe&jitshm=1
+
+Send back the whole log, including every "probe flip -> 0x.." line and the
+final "probe flip ..." summary. That summary is the map of the DCE flip engine.

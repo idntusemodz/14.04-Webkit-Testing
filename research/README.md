@@ -17,7 +17,7 @@ hardware corpus of 110 panic dumps / 121 panic rows / 591 AIO attempts
 - **[SESSION_2026-12-12_SUMMARY.md](SESSION_2026-12-12_SUMMARY.md)** — the
   narrative of the last session: what was tested, what died, what is left.
 - **[findings/](findings/)** — the individual write-ups.
-- **[../probe/](../probe/)** — the live p15 probe page (open on the PS4 browser).
+- **[../probe/](../probe/)** — the live p16 probe page (open on the PS4 browser).
 
 ---
 
@@ -35,7 +35,8 @@ hardware corpus of 110 panic dumps / 121 panic rows / 591 AIO attempts
 | CVE-2026-49415 execve TOCTOU | ❌ Shape absent | — |
 | CVE-2024-43102 umtx | ❌ Not a PS4 bug | — |
 | `/dev/dce` ioctl `0x80088209` (knote) | ❌ **Hardcoded return 0** | p14 hardware run: `xor r13d,r13d`; callee is a knlist drop, not a create |
-| **`/dev/dce` ioctl `0xc0588212`** | ⏳ **Ungated create/destroy table — p15 probe shipped** | Per-thread `0x630`-byte objects keyed by an 8-bit user id |
+| `/dev/dce` ioctl `0xc0588212` | ❌ **Clean handle table** | p15 hardware run: `dup=e16`, `d2=e22`, `r1=0x0` — no double free |
+| **`/dev/dce` ioctl `0xc0308203`** | ⏳ **38 ungated flip sub-commands — p16 probe shipped** | `caba57e0`, table `caec1e5c`; `0x06/07/08/21/25` are ungated + copyin |
 
 ---
 
@@ -68,8 +69,10 @@ corruption primitive on its own.
 | ioctl | gated | handler |
 |---|---|---|
 | `0x80088209` | 🟢 no | `ca76f170` → `kern_event.c` knote code |
-| `0xc0488204` | 🟢 no | `caba3eb0` |
-| `0xffffffff3fcf7dfd` + {0..4} | 🟢 no | `caba3eb0` |
+| **`0xc0308203`** | 🟢 no | `caba3eb0` -> **`caba57e0` 38-entry flip table** |
+| `0xc0308206` / `0xc0308207` | 🟢 no | `caba3eb0` -> flip submit |
+| `0xc0488204` | 🟢 no | `caba3eb0` -> flip submit (magic `0xa5a5`) |
+| `0xc0308200` / `0xc03081ff` / `0xc004820a` / `0xc0048209` | 🟢 no | `caba3eb0` -> EINVAL |
 | `0x80288208` | 🟢 no | `cab95ab9` |
 | `0xc0a8820c` / `0xc0588212` | 🟢 no | `cab958fa` / `cab9591f` |
 | `0xc004820d` | 🔒 cred | `cab9b6b0` |
@@ -78,19 +81,25 @@ corruption primitive on its own.
 | `0x40808214` | 🔒 cred | `caba37d0` |
 | `0x8de88211` | 🔒 cred | `caba2f20` |
 
-The whole hardware corpus contained **zero** ioctl calls before p14. p14 ran
-the full command sweep: `0x80088209` returned `0x0`, but that branch ends in a
-hardcoded `xor r13d, r13d` and its callee is a knlist *drop*, not a create — so
-the knote lane stays closed.
+The whole hardware corpus contained **zero** ioctl calls before p14.
 
-What p14 exposed is `0xc0588212` → `0xffffffffcab9591f`: an **ungated**
-per-thread table of `0x630`-byte objects keyed by an 8-bit, `0x10`-aligned user
-id, with create / query / destroy modes. p14 never reached it because it sent a
-zeroed buffer and the handler rejects `id & 0xf0 == 0`. p15 sends a shaped
-buffer and drives the full lifecycle.
+- `0x80088209` returned `0x0`, but that branch ends in a hardcoded
+  `xor r13d, r13d` and its callee is a knlist *drop*, not a create. Closed.
+- `0xc0588212` → `0xffffffffcab9591f` is a **correctly locked** per-thread table
+  of `0x630`-byte objects keyed by an 8-bit, `0x10`-aligned user id. p15 drove
+  the full lifecycle on hardware: `dup=e16`, `d2=e22`, `r1=0x0`. No double
+  free. Closed.
+- The `0x3fcf7dfd…` rows in p14/p15 were **inverted**. `d_ioctl` does
+  `rax = 0xffffffff3fcf7dfd + cmd` then a bit-test, so the command that reaches
+  the handler is the *positive* value. The real number is **`0xc0308203`**,
+  which lands in `0xffffffffcaba57e0`: a **38-entry sub-command dispatcher**
+  with no credential check, selected by `data[0]`. Five of its handlers
+  (`0x06`, `0x07`, `0x08`, `0x21`, `0x25`) are ungated **and** `copyin` from
+  userland. **This is the open surface.**
 
-See [FINDING_1404_dce_ioctl.md](FINDING_1404_dce_ioctl.md),
-[PROBE_p15_dce_ctx.md](PROBE_p15_dce_ctx.md), and
+See [FINDING_1404_dce_flip.md](FINDING_1404_dce_flip.md),
+[PROBE_p16_flip_census.md](PROBE_p16_flip_census.md),
+[FINDING_1404_dce_ioctl.md](FINDING_1404_dce_ioctl.md), and
 [findings/FINDING_1404_bonk_dce_closed.md](findings/FINDING_1404_bonk_dce_closed.md).
 
 ---

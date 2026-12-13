@@ -1,5 +1,10 @@
 # p15 probe — `/dev/dce` ioctl context lifecycle
 
+> **Ran on hardware. Verdict: clean.** `dup=e16`, `d1=0x0`, `d2=e22`,
+> `r1=0x0` — correctly locked table, no double free. Superseded by
+> [PROBE_p16_flip_census.md](PROBE_p16_flip_census.md). See
+> [FINDING_1404_dce_flip.md](FINDING_1404_dce_flip.md).
+
 **Public URL (no PC needed):**
 `https://idntusemodz.github.io/14.04-Webkit-Testing/probe/`
 
