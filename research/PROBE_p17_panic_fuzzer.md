@@ -36,7 +36,7 @@ A case that merely errors still answers, so *"no result"* is a real signal.
 - A case is safe to run twice.
 - The destructive `&poke=1` path stays off by default; no case uses it.
 
-## The 17 cases
+## The 18 cases
 
 | # | case | shape |
 |---|------|-------|
@@ -57,6 +57,25 @@ A case that merely errors still answers, so *"no result"* is a real signal.
 | 15 | `thrname` | `thr_get_name` / chicken switches / `cpumode_yield` |
 | 16 | `mutate` | seeded random call into any ungated Sony syscall |
 | 17 | `typefuzz` | cross-family id confusion + stale-id use-after-free |
+| 18 | `stubs` | census: every libkernel_web stub in the image |
+
+Case 18 is not a fuzz case at all — it calls nothing. Every Sony syscall is
+reached through a 16-byte `libkernel_web` stub:
+
+```
+48 c7 c0 <nr32>     mov rax, <number>
+49 89 ca            mov r10, rcx
+0f 05               syscall
+```
+
+`fuzzResolve` only searches for the handful of numbers a case needs. `stubs`
+instead sweeps the whole mapping (first `0x200000` bytes, widen with
+`&limit=`) and reports every stub it finds, compressed into ranges. The point
+is that the reachable surface gets **measured rather than assumed**: if
+14.04's `libkernel_web` exposes a number 14.02's did not, that number is new
+attack surface nobody has audited; if it exposes fewer, the census names which
+lanes were never actually reachable. The case is a read of the library image,
+so it cannot destabilise anything.
 
 The lifecycle cases are the point. Sony's id-table objects (evf, osem,
 namedobj, blockpool) are the only ungated surface with create/delete pairs,

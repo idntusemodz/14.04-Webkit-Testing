@@ -4609,6 +4609,72 @@ export function runFuzz(ctx) {
     return res;
   };
 
+  /* Stub census.
+
+     Every Sony syscall is reached through a 16-byte libkernel_web stub:
+
+         48 c7 c0 <nr32>      mov rax, <number>
+         49 89 ca             mov r10, rcx
+         0f 05                syscall
+
+     fuzzResolve only looks for the handful of numbers a case needs. This case
+     instead sweeps the whole libkernel mapping and reports every stub it can
+     see, so the reachable surface is measured rather than assumed. That matters
+     for the port: if 14.04's libkernel_web exposes a stub 14.02's did not, that
+     number is new attack surface we have never looked at, and if it exposes
+     fewer, the census says which of our lanes were never actually reachable.
+
+     Nothing here calls the kernel at all -- it is a read of the library image,
+     so the case cannot destabilise anything. The scan range is the first
+     0x200000 bytes by default and can be widened with &limit= in bytes. */
+  const stubsCase = function () {
+    const c = host();
+    const res = {};
+    const base = c.libkernelBase;
+    if (!base) { res.noBase = 1; return res; }
+    const limit = pnum("limit", 0x200000) >>> 0;
+    const found = {};
+    let hits = 0;
+    for (let o = 0; o < limit; o += 16) {
+      const q = c.p.read8(base.add32(o));
+      if ((q.low & 0x00ffffff) !== 0xc0c748 || (q.hi >>> 24) !== 0x49) continue;
+      const n = ((q.low >>> 24) | ((q.hi & 0x00ffffff) << 8)) >>> 0;
+      hits++;
+      if (!found[n]) found[n] = base.add32(o);
+    }
+    const nums = [];
+    for (const k in found) nums.push(parseInt(k, 10));
+    nums.sort(function (a, b) { return a - b; });
+    res.limit = limit;
+    res.hits = hits;
+    res.count = nums.length;
+    res.min = nums.length ? nums[0] : -1;
+    res.max = nums.length ? nums[nums.length - 1] : -1;
+
+    /* Compact ranges, so 680 possible numbers fit on a television screen. */
+    const parts = [];
+    let i = 0;
+    while (i < nums.length) {
+      let j = i;
+      while (j + 1 < nums.length && nums[j + 1] === nums[j] + 1) j++;
+      parts.push(i === j ? String(nums[i]) : nums[i] + "-" + nums[j]);
+      i = j + 1;
+    }
+    res.ranges = parts.join(",");
+
+    /* The Sony range on its own, because that is the part we audit. */
+    const sony = [];
+    for (let k = 0; k < nums.length; k++) if (nums[k] >= 500) sony.push(nums[k]);
+    res.sony = sony.join(",");
+    res.sonyCount = sony.length;
+
+    /* Cache the addresses so a later case in the same page load gets them free. */
+    for (let k = 0; k < nums.length; k++) {
+      if (!STATE.stubs[nums[k]]) STATE.stubs[nums[k]] = found[nums[k]];
+    }
+    return res;
+  };
+
   const CASES = [
     { name: "aio-late",     fn: function () { return aioCase(0, 0, 0); } },
     { name: "aio-early",    fn: function () { return aioCase(0, 1, 0); } },
@@ -4627,6 +4693,7 @@ export function runFuzz(ctx) {
     { name: "thrname",     fn: thrnameCase },
     { name: "mutate",      fn: mutateCase },
     { name: "typefuzz",    fn: typefuzzCase },
+    { name: "stubs",       fn: stubsCase },
   ];
 
   /* ---- resolve every stub a case might need, and report what is absent ---- */
