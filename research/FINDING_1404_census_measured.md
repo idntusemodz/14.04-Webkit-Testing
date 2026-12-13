@@ -32,12 +32,15 @@ Both differences are build drift, not signal:
 - `81` and `82` exist in 14.04 but not in the older reference module. They are
   ordinary numbers in the 14.04 `sysent` table and were already inside the
   audit's scope (698-entry sysent walk).
-- `42`, `43`, `79` are absent here but 16-byte aligned in the reference module,
-  so their absence is real for this build (not a scan artifact).
-- `421` is the one number that is **non-16-aligned** in the reference module
-  (vaddr `0x5c4`), and the p33 scan stepped 16 bytes — so `421` is very likely
-  a **scan artifact**, not a missing stub. Only the p34 one-byte scan can
-  settle it.
+- `42`, `43`, `79`, `421`: **cannot be called absent from this scan.** The
+  runtime stub layout is not the reference module's layout — proof: `251` is
+  non-16-aligned in the reference module (vaddr `0x479`, single occurrence) yet
+  the runtime 16-step scan found it. So the runtime table is packed
+  differently, and any of these four could simply sit on a non-16-aligned
+  offset at runtime. Only the p34 one-byte scan can settle it.
+
+Either way the headline does not move: **at least 296 of 298 stubs are present,
+i.e. the browser exposes essentially the entire table.**
 
 ## What this settles
 
