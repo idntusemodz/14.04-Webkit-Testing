@@ -4065,7 +4065,19 @@ function fuzzResolve(nums) {
 export function runFuzz(ctx) {
   STATE.ctx = ctx;
   const P = ctx.params;
-  const A = function (line) { say("[kp] " + line); };
+  /* The on-screen log clips a mark line at ~140 characters, and a lifecycle
+     result is longer than that. Split long [kp] lines at a space so the whole
+     result survives on the television as well as in the host log. */
+  const A = function (line) {
+    let s = String(line);
+    while (s.length > 118) {
+      let cut = s.lastIndexOf(" ", 118);
+      if (cut < 40) cut = 118;
+      say("[kp] " + s.slice(0, cut));
+      s = ".. " + s.slice(cut).replace(/^ +/, "");
+    }
+    say("[kp] " + s);
+  };
   const pget = function (k, d) {
     const s = P && P.get(k);
     return s === null || s === "" ? d : s;
@@ -4336,7 +4348,18 @@ export function runFuzz(ctx) {
     seenNr[need[i]] = 1; uniq.push(need[i]);
   }
   const miss = fuzzResolve(uniq);
-  A("fuzz  stubs missing=[" + miss.join(",") + "]");
+  const fmtNums = function (a) {
+    const out = [];
+    let i = 0;
+    while (i < a.length) {
+      let j = i;
+      while (j + 1 < a.length && a[j + 1] === a[j] + 1) j++;
+      out.push(j - i >= 2 ? (a[i] + "-" + a[j]) : (i === j ? String(a[i]) : (a[i] + "," + a[j])));
+      i = j + 1;
+    }
+    return out.join(",");
+  };
+  A("fuzz  stubs missing=[" + fmtNums(miss) + "]");
 
   if (pget("case", "") === "list") {
     const names = [];

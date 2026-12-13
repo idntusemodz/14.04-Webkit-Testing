@@ -1,4 +1,4 @@
-﻿afterglow 14.04 -- CAPABILITY PROBE p16 (testers)
+afterglow 14.04 -- CAPABILITY PROBE p16 (testers)
 ================================================
 
 WHAT THIS DOES
@@ -79,7 +79,7 @@ Send back every "probe mem" and "probe mem2" line too.
 
 UPDATE (p7): p6 had a bug that made its result worthless: it seeked before
 every read and printed the LSEEK error as if read() had failed. So read() was
-never actually called on dmem0/dce â€” the e19 you saw may have been the seek
+never actually called on dmem0/dce — the e19 you saw may have been the seek
 failing, not the read.
 
 p7 fixes that and adds a second test.
@@ -504,10 +504,10 @@ RUN:
 Send back the whole log, including every "probe flip -> 0x.." line and the
 final "probe flip ..." summary. That summary is the map of the DCE flip engine.
 ================================================================================
-p17 -- PANIC-ORACLE FUZZER
+p18 -- PANIC-ORACLE FUZZER
 ================================================================================
 
-p16 mapped the surface. p17 walks it, one case per page load, looking for the
+p16 mapped the surface. p18 walks it, one case per page load, looking for the
 one thing no probe can see: a call that wedges the kernel.
 
 WHY A FREEZE IS THE SIGNAL
