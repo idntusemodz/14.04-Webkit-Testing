@@ -4419,46 +4419,82 @@ export function runFuzz(ctx) {
 
   /* One-off diagnostic, not part of the numbered sweep. It answers a single
      question: is a Sony handler being reached with the parameter block we
-     built, or is the block itself arriving wrong? Every call here is
-     read-only, so it is safe to re-run as often as we like. */
+     built, or is the block itself arriving wrong?
+     Every step prints its own line before it runs, so a step that never
+     finishes is named by the last line on the host -- the same oracle the
+     sweep uses, but at one-call resolution instead of one-case. */
   const diagCase = function () {
     const res = {};
-    const fd = mk.open("/dev/null", 0);
-    res.openNull = fd;
-    mk.close(fd);
-    res.self = mk.call(S.thr_self).rv >>> 0;
+    const step = function (name, fn) {
+      A("fuzz  diag " + name + " ...");
+      let r;
+      try { r = fn(); } catch (e) { r = "threw:" + String((e && e.message) || e); }
+      A("fuzz  diag " + name + " = " + JSON.stringify(r));
+      res[name] = r;
+      return r;
+    };
+
+    step("openNull", function () {
+      const fd = mk.open("/dev/null", 0);
+      mk.close(fd);
+      return fd;
+    });
+
+    /* thr_self takes a pointer, not nothing -- the old call wrote to address
+       zero. A real buffer keeps it honest. */
+    step("thrSelf", function () {
+      const b = alloc(8);
+      const r = mk.call(S.thr_self, b.at);
+      return { rv: r.rv, tid: mk.g32(b, 0) };
+    });
+
     const nb = nmblk("kp_diag_" + (Date.now() & 0xffff));
     const at = pblk(0x20);
     mk.ptr(at, 0, nb.at);
-    res.atLo = at.at.low >>> 0;
-    res.atHi = at.at.hi >>> 0;
-    res.nmLo = nb.at.low >>> 0;
-    res.at8 = mk.g32(at, 8);
-    let c = mk.call(FZNR.evf_create, at.at);
-    res.cre0 = c.rv;
-    if (c.err !== undefined) res.e0 = c.err;
-    mk.u32(at, 8, 1);
-    c = mk.call(FZNR.evf_create, at.at);
-    res.cre1 = c.rv;
-    if (c.err !== undefined) res.e1 = c.err;
-    if (c.rv >= 0) {
-      const d = pblk(0x10);
-      setId(d, c.rv >>> 0);
-      res.creDel = mk.call(FZNR.evf_delete, d.at).rv;
+
+    step("layout", function () {
+      return { atLo: at.at.low >>> 0, atHi: at.at.hi >>> 0,
+               nmLo: nb.at.low >>> 0, at8: mk.g32(at, 8) };
+    });
+
+    /* set_chicken_switches can never fail: it ORs its word into the process
+       flags and returns 0. Anything else means we never reached a handler. */
+    step("chicken", function () {
+      const ck = pblk(0x10);
+      const r = mk.call(FZNR.set_chicken_switches, ck.at);
+      return { rv: r.rv, err: r.err, nostub: r.nostub ? 1 : 0 };
+    });
+
+    /* virtual_query is a Sony handler that takes a struct and copies out. If
+       this one answers, the struct+copyout path works and any failure after
+       it is specific to the object families. */
+    step("vquery", function () {
+      const out = alloc(0x80);
+      const q = pblk(0x20);
+      mk.ptr(q, 0, nb.at); mk.u32(q, 8, 0x48);
+      mk.ptr(q, 0x10, out.at); mk.u32(q, 0x18, 0x48);
+      const r = mk.call(FZNR.virtual_query, q.at);
+      return { rv: r.rv, err: r.err, nostub: r.nostub ? 1 : 0 };
+    });
+
+    step("evfCreate0", function () {
+      const r = mk.call(FZNR.evf_create, at.at);
+      return { rv: r.rv, err: r.err, nostub: r.nostub ? 1 : 0 };
+    });
+
+    step("evfCreate1", function () {
+      mk.u32(at, 8, 1);
+      const r = mk.call(FZNR.evf_create, at.at);
+      return { rv: r.rv, err: r.err, nostub: r.nostub ? 1 : 0 };
+    });
+
+    if (typeof res.evfCreate1 === "object" && res.evfCreate1 && res.evfCreate1.rv >= 0) {
+      step("evfDelete", function () {
+        const d = pblk(0x10);
+        setId(d, res.evfCreate1.rv >>> 0);
+        return mk.call(FZNR.evf_delete, d.at).rv;
+      });
     }
-    /* chicken switches returns 0 unconditionally, so a non-zero here means
-       the call never reached the handler at all. */
-    const ck = pblk(0x10);
-    res.chicken = mk.call(FZNR.set_chicken_switches, ck.at).rv;
-    /* virtual_query against our own buffer exercises the same struct-arg +
-       copyout path the object cases need. */
-    const out = alloc(0x80);
-    const q = pblk(0x20);
-    mk.ptr(q, 0, nb.at); mk.u32(q, 8, 0x48);
-    mk.ptr(q, 0x10, out.at); mk.u32(q, 0x18, 0x48);
-    c = mk.call(FZNR.virtual_query, q.at);
-    res.vq = c.rv;
-    if (c.err !== undefined) res.evq = c.err;
     return res;
   };
 
