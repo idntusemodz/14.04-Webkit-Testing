@@ -4314,8 +4314,9 @@ export function runFuzz(ctx) {
     res.tid = tid;
     /* get: [0]=tid dword, [8]=buffer the context is copied out to. The
        suspend/resume pair is left out on purpose: aimed at our own thread
-       it would park the caller and look exactly like an oracle freeze. */
-    const buf = alloc(0x400);
+       it would park the caller and look exactly like an oracle freeze.
+       The copyout is a fixed 0x4c0 bytes, so the buffer must cover it. */
+    const buf = alloc(0x500);
     const p = pblk(0x20); setId(p, tid); mk.ptr(p, 8, buf.at);
     res.get = mk.call(FZNR.thr_get_ucontext, p.at).rv;
     const p2 = pblk(0x20); setId(p2, 0x7fffffff); mk.ptr(p2, 8, buf.at);
@@ -4325,31 +4326,46 @@ export function runFuzz(ctx) {
 
   const vqallCase = function () {
     const res = {};
-    const buf = alloc(0x400);
-    /* query_all: [0]=out buffer, [8]=entry count, [0x10]=stop limit
-       (0 keeps it to one entry), [0x20] must be 0x40000000. */
+    const buf = alloc(0x100);
+    /* query_all: [0]=out buffer, [8]=bytes per entry (the handler caps it at
+       0x48), [0x10]=max entries, [0x18]=where the total count is written,
+       [0x20] must be 0x40000000. */
+    const cnt = alloc(8);
     const p = pblk(0x28);
-    mk.ptr(p, 0, buf.at); mk.u32(p, 8, 1); mk.u32(p, 0x20, 0x40000000);
+    mk.ptr(p, 0, buf.at); mk.u32(p, 8, 0x48); mk.u32(p, 0x10, 1);
+    mk.ptr(p, 0x18, cnt.at); mk.u32(p, 0x20, 0x40000000);
     res.vq = mk.call(FZNR.virtual_query_all, p.at).rv;
-    /* virtual_query: [0]=address, [8]=size */
+    res.n = mk.g32(cnt, 0);
+    /* virtual_query: [0]=address, [8]=length, [0x10]=out buffer, [0x18]=out
+       length (capped at 0x48). Pointing it at our own heap keeps the walk
+       inside a mapping we know is there. */
+    const out = alloc(0x80);
     const q = pblk(0x20);
+    mk.ptr(q, 0, buf.at); mk.u32(q, 8, 0x48);
+    mk.ptr(q, 0x10, out.at); mk.u32(q, 0x18, 0x48);
     res.vq1 = mk.call(FZNR.virtual_query, q.at).rv;
-    /* mname: [0]=address, [8]=out buffer, [0x10]=length. Address 0 is below
-       the pool window, so this one always lands on the range check. */
+    /* mname: [0]=address, [8]=length, [0x10]=user buffer the kernel READS
+       0x20 bytes out of. Address 0 sits below the pool window, so this one
+       always lands on the range check. */
     const m = pblk(0x20);
-    mk.ptr(m, 8, buf.at); mk.u32(m, 0x10, 0x40);
+    mk.u32(m, 8, 0x40); mk.ptr(m, 0x10, buf.at);
     res.mname = mk.call(FZNR.mname, m.at).rv;
     return res;
   };
 
   const uevtCase = function () {
     const res = {};
-    const buf = alloc(0x80);
+    const o1 = alloc(0x20), o2 = alloc(0x20), o3 = alloc(0x20);
     /* set_uevt is a bare `xor eax,eax; ret` in 14.04 - nothing to pass. */
     res.uevt = mk.call(FZNR.set_uevt).rv;
-    /* utc/localtime take one pointer to a tm-shaped block */
-    res.utc = mk.call(FZNR.utc_to_localtime, buf.at).rv;
-    res.l2u = mk.call(FZNR.localtime_to_utc, buf.at).rv;
+    /* utc/localtime take a block of {time, out ptr, out ptr, out ptr}; every
+       out pointer is optional, and a real timestamp keeps the timezone
+       lookup off its "no such zone" early exit. */
+    const t = pblk(0x20);
+    mk.u32(t, 0, 0x5f000000);
+    mk.ptr(t, 8, o1.at); mk.ptr(t, 0x10, o2.at); mk.ptr(t, 0x18, o3.at);
+    res.utc = mk.call(FZNR.utc_to_localtime, t.at).rv;
+    res.l2u = mk.call(FZNR.localtime_to_utc, t.at).rv;
     return res;
   };
 
