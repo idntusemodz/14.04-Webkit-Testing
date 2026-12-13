@@ -35,24 +35,45 @@ attribute mask check rejected the call before it ever looked at the name.
 
 ## The measurement
 
-`?afterglow=fuzz&case=diag` on a cold-booted 14.02 console, p26 build:
+`?afterglow=fuzz&case=diag` on a cold-booted 14.02 console, p27 build
+(ids are sequential in the process, so 98..101 are four objects created in a
+row, all of which came back as a plain return value in `rax`):
 
 | call | result | meaning |
 |---|---|---|
 | `is_in_sandbox()` (585) | `rv = 1` | handler reachable, no arguments needed |
-| `set_chicken_switches(mask_word)` (643) | `rv = 0` | handler reachable, returns success |
-| `evf_create(name_ptr, 0, 0, 0)` | `rv = 98` | **created** — id in `rax` |
-| `evf_create(block_ptr)` | `EINVAL` | block form rejected |
-| `evf_create(block_ptr, block_ptr)` | `EINVAL` | attr = low bits of a heap address, mask fails |
-| `virtual_query(block_ptr)` | `EINVAL` | same cause |
+| `set_chicken_switches(0)` (643) | `rv = 0` | handler reachable, returns success |
+| `evf_create(name, 0)` | `rv = 98` | **created** |
+| `evf_create(name, 0x100)` | `rv = 99` | **created** — bit 8 is legal, exclusive branch |
+| `evf_create(block, 0)` | `rv = 100` | created — block is just "a readable name" |
+| `osem_create(name, 0, 0, 1)` | `rv = 101` | **four arguments arrive** |
+| `osem_delete(101)` | `rv = 0` | delete takes the bare id |
+| `evf_delete(98)` | `rv = 0` | delete takes the bare id |
+| `evf_create(block)` (p26) | `EINVAL` | attr = leftover register junk, mask fails |
+| `evf_create(block, block)` (p26) | `EINVAL` | attr = low bits of a heap address |
+| `virtual_query(block)` (p26) | `EINVAL` | same cause |
 
 `evf_create(name, 0)` succeeding while `evf_create(block)` fails is decisive:
-the first register is the name, the second is the attribute.
+the first register is the name, the second is the attribute. The p26 failure
+and the p27 success differ only in what sat in register 2.
 
-p27 re-runs the same shape and adds the negative control: `evf_create(name,
-0x100)` must return `EINVAL`, because bit 0x100 is inside the forbidden mask
-`0xfffffecc`. If that is rejected and `(name, 0)` is accepted, the register
-model is confirmed for the attribute position specifically.
+## The allowed attribute bits are 0x133, not "almost nothing"
+
+`0xfffffecc` leaves bits 0, 1, 4, 5 and 8 clear, so the only legal attribute
+words are combinations of `0x133`. The p27 run proved this the hard way:
+`evf_create(name, 0x100)` **created** (id 99), and so did
+`evf_create(block, 0)` (id 100) — the block form works whenever the block
+happens to contain a readable NUL-terminated string, because arg0 is only ever
+"a pointer to a name". That is precisely why the block model looked plausible
+for two builds.
+
+Bit 8 is the interesting one: it takes the exclusive branch in the handler
+(`[obj + 0x50] = 1` plus a call to `caad3f90`) instead of the plain one. It
+succeeded, so that branch is exercised and safe.
+
+The genuine rejections are `attr & 0xfffffecc != 0`, `(attr & 3) == 3`, and
+`(attr & 0x30) == 0x30` — so `0x4`, `0x3` and `0x30` are the three negative
+controls p28 uses.
 
 ## One more consequence: `set_chicken_switches` takes a word
 

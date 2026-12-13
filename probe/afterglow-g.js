@@ -4431,18 +4431,41 @@ export function runFuzz(ctx) {
       return box(r);
     });
 
-    /* Forbidden attr bit 0x100 (the mask is 0xfffffecc). EINVAL here is the
-       proof that the second register really is the attr word. */
-    step("evfAttrBad", function () {
-      return box(mk.call(FZNR.evf_create, nb.at, 0x100));
+    /* Legal attr 0x100: bit 8 is inside the allowed mask 0x133, and it is the
+       one bit that takes the "exclusive" branch ([obj+0x50]=1 plus a call to
+       caad3f90). Creating here proves that branch works too. */
+    step("evfAttr100", function () {
+      const r = mk.call(FZNR.evf_create, nb.at, 0x100);
+      if (r.rv >= 0) res._evf100 = r.rv >>> 0;
+      return box(r);
     });
 
-    /* The shape the earlier builds used. It must fail now, so a future
-       regression that "fixes" the block form shows up as a change. */
+    /* Forbidden attr bit 0x4: bit 2 is inside the mask 0xfffffecc, so this
+       must be EINVAL. That rejection is the proof that the second register
+       really is the attribute word and not something we happen to pass. */
+    step("evfAttrBad", function () {
+      return box(mk.call(FZNR.evf_create, nb.at, 0x4));
+    });
+
+    /* The other two rejections the handler makes on the attr word, so the
+       mask model is checked in all three shapes. */
+    step("evfAttrLow", function () {
+      return box(mk.call(FZNR.evf_create, nb.at, 3));
+    });
+    step("evfAttrMid", function () {
+      return box(mk.call(FZNR.evf_create, nb.at, 0x30));
+    });
+
+    /* The shape the earlier builds used: arg0 was a pointer to a block that
+       held the name pointer. It creates, because arg0 is just "a pointer to a
+       readable NUL-terminated string" and that block happens to contain one --
+       which is exactly why the block form looked plausible for two builds. */
     step("evfBlockShape", function () {
       const at = pblk(0x20);
       mk.ptr(at, 0, nb.at);
-      return box(mk.call(FZNR.evf_create, at.at, 0));
+      const r = mk.call(FZNR.evf_create, at.at, 0);
+      if (r.rv >= 0) res._evfBlk = r.rv >>> 0;
+      return box(r);
     });
 
     /* Four registers in one call: osem_create(name, attr, init, max). A
@@ -4461,9 +4484,18 @@ export function runFuzz(ctx) {
       });
       delete res._osemId;
     }
-    if (id >= 0) {
-      step("evfDelete", function () {
-        return box(mk.call(FZNR.evf_delete, id));
+    /* Close every flag this run created, including the two legal-attr ones and
+       the block-shape one, so a diag run leaves nothing behind. */
+    const flags = [];
+    if (id >= 0) flags.push(id);
+    if (res._evf100 !== undefined) flags.push(res._evf100);
+    if (res._evfBlk !== undefined) flags.push(res._evfBlk);
+    delete res._evf100; delete res._evfBlk;
+    if (flags.length) {
+      step("evfCleanup", function () {
+        const rv = [];
+        for (let i = 0; i < flags.length; i++) rv.push(mk.call(FZNR.evf_delete, flags[i]).rv);
+        return rv;
       });
     }
     return res;
