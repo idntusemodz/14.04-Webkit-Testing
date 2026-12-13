@@ -4417,12 +4417,18 @@ export function runFuzz(ctx) {
     return res;
   };
 
-  /* One-off diagnostic, not part of the numbered sweep. It answers a single
-     question: is a Sony handler being reached with the parameter block we
-     built, or is the block itself arriving wrong?
+  /* One-off diagnostic, not part of the numbered sweep.
+     The first run answered a lot and left one question: evf_create returns
+     EINVAL even with attr=0, which is impossible if the handler is really
+     reading our block -- every EINVAL path there is an attr or NULL-name
+     check. So either the block is not what the kernel reads, or the call
+     never reaches the handler. This version separates those two by calling
+     Sony entry points that take NO arguments and have a known answer:
+     if those answer, the handlers are reachable and the problem is the
+     argument; if they all come back 22, the call is being refused before
+     it arrives.
      Every step prints its own line before it runs, so a step that never
-     finishes is named by the last line on the host -- the same oracle the
-     sweep uses, but at one-call resolution instead of one-case. */
+     finishes is named by the last line on the host. */
   const diagCase = function () {
     const res = {};
     const step = function (name, fn) {
@@ -4433,19 +4439,31 @@ export function runFuzz(ctx) {
       res[name] = r;
       return r;
     };
+    const box = function (r) {
+      return { rv: r.rv, err: r.err, nostub: r.nostub ? 1 : 0 };
+    };
 
-    step("openNull", function () {
-      const fd = mk.open("/dev/null", 0);
-      mk.close(fd);
-      return fd;
+    /* A no-argument Sony syscall with a known answer. 585 is is_in_sandbox:
+       it reads the process flags and returns 0 or 1, never an error. */
+    step("sandbox", function () { return box(mk.call(585)); });
+    /* 647 get_sdk_compiled_version: returns the SDK version word, no args. */
+    step("sdkver", function () { return box(mk.call(647)); });
+    /* 676 cpumode_yield: returns 0 unconditionally, no args. */
+    step("yield", function () { return box(mk.call(676)); });
+    /* 643 set_chicken_switches with a zero mask changes nothing. */
+    step("chicken", function () {
+      const ck = pblk(0x10);
+      return box(mk.call(FZNR.set_chicken_switches, ck.at));
     });
 
-    /* thr_self takes a pointer, not nothing -- the old call wrote to address
-       zero. A real buffer keeps it honest. */
-    step("thrSelf", function () {
-      const b = alloc(8);
-      const r = mk.call(S.thr_self, b.at);
-      return { rv: r.rv, tid: mk.g32(b, 0) };
+    /* 677 get_phys_page_size: block is {addr, out ptr}. It writes 0x2000 to
+       the out pointer and returns 0, so it proves struct-in AND copyout. */
+    step("pagesize", function () {
+      const out = alloc(8);
+      const g = pblk(0x20);
+      mk.ptr(g, 8, out.at);
+      const r = mk.call(FZNR.get_phys_page_size, g.at);
+      return { rv: r.rv, err: r.err, ps: mk.g32(out, 0) };
     });
 
     const nb = nmblk("kp_diag_" + (Date.now() & 0xffff));
@@ -4453,48 +4471,24 @@ export function runFuzz(ctx) {
     mk.ptr(at, 0, nb.at);
 
     step("layout", function () {
-      return { atLo: at.at.low >>> 0, atHi: at.at.hi >>> 0,
-               nmLo: nb.at.low >>> 0, at8: mk.g32(at, 8) };
+      return { at: text(at.at), nm: text(nb.at),
+               at8: mk.g32(at, 8),
+               at0: "0x" + mk.g32(at, 4).toString(16).padStart(8, "0")
+                        + mk.g32(at, 0).toString(16).padStart(8, "0") };
     });
 
-    /* set_chicken_switches can never fail: it ORs its word into the process
-       flags and returns 0. Anything else means we never reached a handler. */
-    step("chicken", function () {
-      const ck = pblk(0x10);
-      const r = mk.call(FZNR.set_chicken_switches, ck.at);
-      return { rv: r.rv, err: r.err, nostub: r.nostub ? 1 : 0 };
+    /* Two shapes for the same call. If the four-argument form succeeds the
+       kernel is taking separate values; if the block form succeeds it is
+       taking a pointer. One of them has to work. */
+    step("evfSep", function () {
+      return box(mk.call(FZNR.evf_create, nb.at, 0, 0, 0));
     });
-
-    /* virtual_query is a Sony handler that takes a struct and copies out. If
-       this one answers, the struct+copyout path works and any failure after
-       it is specific to the object families. */
-    step("vquery", function () {
-      const out = alloc(0x80);
-      const q = pblk(0x20);
-      mk.ptr(q, 0, nb.at); mk.u32(q, 8, 0x48);
-      mk.ptr(q, 0x10, out.at); mk.u32(q, 0x18, 0x48);
-      const r = mk.call(FZNR.virtual_query, q.at);
-      return { rv: r.rv, err: r.err, nostub: r.nostub ? 1 : 0 };
+    step("evfBlk", function () {
+      return box(mk.call(FZNR.evf_create, at.at));
     });
-
-    step("evfCreate0", function () {
-      const r = mk.call(FZNR.evf_create, at.at);
-      return { rv: r.rv, err: r.err, nostub: r.nostub ? 1 : 0 };
+    step("evfBlk2", function () {
+      return box(mk.call(FZNR.evf_create, at.at, at.at));
     });
-
-    step("evfCreate1", function () {
-      mk.u32(at, 8, 1);
-      const r = mk.call(FZNR.evf_create, at.at);
-      return { rv: r.rv, err: r.err, nostub: r.nostub ? 1 : 0 };
-    });
-
-    if (typeof res.evfCreate1 === "object" && res.evfCreate1 && res.evfCreate1.rv >= 0) {
-      step("evfDelete", function () {
-        const d = pblk(0x10);
-        setId(d, res.evfCreate1.rv >>> 0);
-        return mk.call(FZNR.evf_delete, d.at).rv;
-      });
-    }
     return res;
   };
 
