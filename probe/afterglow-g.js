@@ -4068,13 +4068,17 @@ export function runFuzz(ctx) {
   /* The on-screen log clips a mark line at ~140 characters, and a lifecycle
      result is longer than that. Split long [kp] lines at a space so the whole
      result survives on the television as well as in the host log. */
+  /* The host's mark() clips a detail at the first "prose" pattern and these
+     continuation lines used to start with ".. ", which that clip reads as a
+     sentence end -- it printed a single dot and dropped the rest. ">> " is
+     inert, so a wrapped line survives intact. */
   const A = function (line) {
     let s = String(line);
     while (s.length > 118) {
       let cut = s.lastIndexOf(" ", 118);
       if (cut < 40) cut = 118;
       say("[kp] " + s.slice(0, cut));
-      s = ".. " + s.slice(cut).replace(/^ +/, "");
+      s = ">> " + s.slice(cut).replace(/^ +/, "");
     }
     say("[kp] " + s);
   };
@@ -4362,9 +4366,15 @@ export function runFuzz(ctx) {
   A("fuzz  stubs missing=[" + fmtNums(miss) + "]");
 
   if (pget("case", "") === "list") {
-    const names = [];
-    for (let i = 0; i < CASES.length; i++) names.push((i + 1) + ":" + CASES[i].name);
-    A("fuzz  cases " + names.join(" "));
+    /* Four per line so the whole table fits the television without wrapping
+       at all -- the wrap path is a fallback, not the normal case. */
+    for (let i = 0; i < CASES.length; i += 4) {
+      const row = [];
+      for (let j = i; j < i + 4 && j < CASES.length; j++) {
+        row.push((j + 1) + ":" + CASES[j].name);
+      }
+      A("fuzz  cases " + row.join(" "));
+    }
     out.ok = true;
     return out;
   }
