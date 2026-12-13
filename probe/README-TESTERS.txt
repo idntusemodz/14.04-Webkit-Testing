@@ -1,4 +1,4 @@
-﻿afterglow 14.04 -- CAPABILITY PROBE p37 (testers)
+﻿afterglow 14.04 -- CAPABILITY PROBE p38 (testers)
 ================================================
 
 WHAT THIS DOES
@@ -817,3 +817,43 @@ WHAT TO SEND BACK
 
 Expected: all four negatives e22; wb=0x0; chk identical to reg's first entry.
 That confirms the static decode. Anything else is worth reporting.
+
+===============================================================================
+CORRECTION (p38): the readback command is 0xc018800c, not 0x80108014
+
+The p37 text said to read the region bounds with 0x80108014. That was wrong.
+0x80108014 appears in the dmem dispatch only as a COMPARISON BOUNDARY
+("cmp r12, 0x80108014 / jg ..."), it is not a handled command -- firing it
+falls through to the common EINVAL return. The real query command is:
+
+    0xc018800c
+
+which is jump-table entry 0 of 0xc018800c..f and calls vtable slot +0x38.
+It reads the region index from data[0x10] (must be <= 2) and writes back:
+
+    data[8]  = start VA
+    data[0x10] = length
+
+Buffer is IOCPARM_LEN = 24 bytes. The writer 0x80188008 recomputes
+tableA = start >> 12 and tableB = ((start+len) >> 12) - 1, so writing a
+region back with the (start, length) just read is an exact no-op.
+
+WHAT THE PROBE DOES NOW (p38)
+
+    r3 / va0 / algn / szal   four validation negatives, none reaches the vtable
+    reg                      query regions 0..2 with 0xc018800c
+    wb + chk                 write the first SET region back with its own
+                             bounds, then re-query it
+
+If no region is set the write is skipped entirely (wb=skip-unset) rather than
+creating one. Nothing is mapped, freed or allocated.
+
+WHAT TO SEND BACK
+
+    probe dmemmap neg   r3=<x> va0=<x> algn=<x> szal=<x>
+    probe dmemmap reg   0x<start>+0x<len> ...
+    probe dmemmap dmem0 ... reg<idx>=0x0 chk=same
+
+Expected: four e22; reg shows the live dmem windows; reg<idx>=0x0 with
+chk=same. That confirms the static decode and proves the write path is a
+no-op. chk=CHANGED would mean the register is not what the decode says.

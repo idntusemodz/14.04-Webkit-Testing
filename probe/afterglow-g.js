@@ -2627,15 +2627,13 @@ function probeDmemIoctl() {
   return parts;
 }
 
-/* ------------------------------- /dev/dmem0 map-by-VA command (p36)
+/* ------------------------------- /dev/dmem0 region bounds (p38)
 
    p35 proved the dmem command dispatch is reachable from the sandbox
    (bad=e22) even though dmem mmap is still refused with EPERM by gate3
    (0x3b35c0). Every command audited since then is self-scoped to the
-   caller's own dmem object and takes no attacker-controlled length. One
-   command was left: 0x80188008, the only one that takes an address.
-
-   It is now resolved statically, end to end:
+   caller's own dmem object and takes no attacker-controlled length. The
+   last one, 0x80188008, is now resolved statically end to end:
 
      0x284544  handler
        offset = data[0]     qword, 16 KB aligned
@@ -2654,38 +2652,38 @@ function probeDmemIoctl() {
        if (idx > 3) return EINVAL
        start = addr >> 12
        end   = ((addr + len) >> 12) - 1        (0 when len == 0)
-       lock
-       tableA[idx] = start ; tableB[idx] = end
-       unlock
+       lock ; tableA[idx] = start ; tableB[idx] = end ; unlock
        return 0
 
-   and slot +0x38 (0xffffffffcab5f490) is the matching reader:
+   and slot +0x38 (0xffffffffcab5f490 = 0x4d7490) is the matching reader:
 
-     0x4d7490(idx, out_start, out_end):
-       out_start[0] = tableA[idx] << 12
-       out_end[0]   = (tableB[idx] - tableA[idx]) << 12 + 0x1000
+     0x4d7490(idx, out):
+       out[0] = tableA[idx] << 12                       (start VA)
+       out[1] = (tableB[idx] - tableA[idx]) << 12 + 0x1000   (length)
 
-   Both slots touch the same two globals (0x23d45b0 and 0x23d45d0), so this
-   is a per-region bounds register, nothing more: no mapping, no copy, no
-   page-table write, and idx is bounded to 1..3. The four helper calls in
-   the body are mutex lock/unlock pairs (lock cmpxchg on [obj+0x18]).
+   Both slots touch the same two globals (0x23d45b0 / 0x23d45d0), so
+   0x80188008 is a per-region bounds register and nothing more: no mapping,
+   no copy, no page-table write, idx bounded 1..3. The four helper calls in
+   the body are mutex lock/unlock pairs.
 
    Verdict: no primitive. But the register is global and we can write it, so
-   the probe below is written to leave it exactly as it found it:
+   this probe leaves it exactly as it found it:
 
-     r3     region 3         -> EINVAL before the call
-     va0    offset 0         -> EINVAL before the call
-     algn   offset 0x1000    -> EINVAL before the call
-     szal   size 0x1000      -> EINVAL before the call
-     q0/q1/q2  read region 0..2 bounds via 0x80108014
-     wb     write region 0 back with the bounds just read
+     r3     region 3          -> EINVAL before the call
+     va0    offset 0          -> EINVAL before the call
+     algn   offset 0x1000     -> EINVAL before the call
+     szal   size 0x1000       -> EINVAL before the call
+     reg    query regions 0..2 via 0xc018800c (the real query command:
+            jump-table entry 0 of 0xc018800c..f, which calls vt+0x38)
+     wb     write the first *set* region back with its own (start, len)
+     chk    re-query it to prove the value is unchanged
 
-   Writing (start, end - start) through 0x80188008 recomputes exactly
-   tableA = start>>12 and tableB = end>>12 - 1, i.e. the values already
-   there, so wb is a true no-op on the table. Then it re-reads region 0 to
-   prove the restore held. */
-const DMEM_REGION_CMD = 0x80108014;   /* query: region -> start, end */
-const DMEM_MAP_CMD = 0x80188008;      /* set:   region, offset, size */
+   Writing (start, len) through 0x80188008 recomputes exactly tableA = start
+   >> 12 and tableB = ((start+len) >> 12) - 1, i.e. the values already there,
+   so wb is a true no-op. If no region is set we skip the write entirely
+   rather than create one. */
+const DMEM_BOUNDS_CMD = 0xc018800c;   /* query: region -> start, length */
+const DMEM_MAP_CMD    = 0x80188008;   /* set:   offset, size, region   */
 const DMEM_NEG = [
   [0x2000000000, 0x4000, 3, "r3"],
   [0x0,          0x4000, 0, "va0"],
@@ -2709,6 +2707,18 @@ function dmGet64(b, off) {
   return (b.dv.getUint32(off + 4, true) * 0x100000000) + b.dv.getUint32(off, true);
 }
 
+/* 0xc018800c: region is read from data[0x10], the answer lands at data[8]
+   (start) and data[0x10] (length), so the buffer is only IOCPARM_LEN(0x18)
+   bytes and the region field is overwritten by the length. */
+function dmQuery(fd, region) {
+  const b = dmBuf(0, 0, region);
+  let rv;
+  try { rv = sc(S.ioctl, fd, DMEM_BOUNDS_CMD, b.at).i32; }
+  catch (e) { return null; }
+  if (rv === -1) return null;
+  return [dmGet64(b, 8), dmGet64(b, 0x10)];
+}
+
 function probeDmemMapCmd() {
   const fd = sc(S.open, cstr("/dev/dmem0").at, 2).i32;
   if (fd < 0) { say("probe dmemmap dmem0 O_RDWR failed e" + host().errno()); return; }
@@ -2726,39 +2736,40 @@ function probeDmemMapCmd() {
   }
   say("probe dmemmap neg " + parts.join(" "));
 
-  /* 2. read the current bounds of regions 0..2 so we can put region 0 back */
-  const bounds = [];
-  for (let r = 0; r < 3; r++) {
-    const b = dmBuf(0, 0, r);
-    let rv;
-    try { rv = sc(S.ioctl, fd, DMEM_REGION_CMD, b.at).i32; }
-    catch (e) { bounds.push(null); continue; }
-    if (rv === -1) { bounds.push(null); continue; }
-    bounds.push([dmGet64(b, 0), dmGet64(b, 8)]);
-  }
-  say("probe dmemmap reg " + bounds.map(function (x) {
-    return x ? ("0x" + x[0].toString(16) + "-0x" + x[1].toString(16)) : "none";
+  /* 2. read the current bounds of regions 0..2 */
+  const bnd = [];
+  for (let r = 0; r < 3; r++) bnd.push(dmQuery(fd, r));
+  say("probe dmemmap reg " + bnd.map(function (x) {
+    return x ? ("0x" + x[0].toString(16) + "+0x" + x[1].toString(16)) : "none";
   }).join(" "));
 
-  /* 3. write region 0 back with its own bounds: a true no-op on the table */
-  let wb = "skip";
-  if (bounds[0] && bounds[0][1] > bounds[0][0]) {
-    const s = bounds[0][0], e = bounds[0][1];
-    const buf = dmBuf(s, e - s, 0);
+  /* 3. pick the first region that is actually set and whose bounds would
+        pass 0x80188008's own validation, then write those bounds back */
+  let idx = -1;
+  for (let r = 0; r < 3; r++) {
+    const x = bnd[r];
+    if (!x) continue;
+    if (x[0] >= 0x1000000000 && x[0] % 0x4000 === 0 &&
+        x[1] > 0 && x[1] % 0x4000 === 0 &&
+        x[0] + x[1] <= 0xfc00000000) { idx = r; break; }
+  }
+  let wb = "skip-unset";
+  if (idx >= 0) {
+    const buf = dmBuf(bnd[idx][0], bnd[idx][1], idx);
     let rv;
     try { rv = sc(S.ioctl, fd, DMEM_MAP_CMD, buf.at).i32; }
     catch (e) { rv = -1; }
     wb = (rv === -1) ? ("e" + host().errno()) : ("0x" + (rv >>> 0).toString(16));
-  }
-  parts.push("wb=" + wb);
 
-  /* 4. re-read region 0 to prove the restore held */
-  const chk = dmBuf(0, 0, 0);
-  let crv;
-  try { crv = sc(S.ioctl, fd, DMEM_REGION_CMD, chk.at).i32; }
-  catch (e) { crv = -1; }
-  if (crv === -1) parts.push("chk=e" + host().errno());
-  else parts.push("chk=0x" + dmGet64(chk, 0).toString(16) + "-0x" + dmGet64(chk, 8).toString(16));
+    /* 4. re-query that region: it must be byte-identical to what we read */
+    const after = dmQuery(fd, idx);
+    if (!after) wb += " chk=none";
+    else if (after[0] === bnd[idx][0] && after[1] === bnd[idx][1]) wb += " chk=same";
+    else wb += " chk=CHANGED-0x" + after[0].toString(16) + "+0x" + after[1].toString(16);
+    parts.push("reg" + idx + "=" + wb);
+  } else {
+    parts.push("wb=" + wb);
+  }
 
   sc(S.close, fd);
   say("probe dmemmap dmem0 " + parts.join(" "));
