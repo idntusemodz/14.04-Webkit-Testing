@@ -1,5 +1,10 @@
 # p14 probe — `/dev/dce` ioctl surface
 
+**Public URL (no PC needed):**
+`https://idntusemodz.github.io/14.04-Webkit-Testing/probe/`
+
+Open that page on the PS4 browser and press **Start p14 probe**.
+
 Non-destructive capability probe. Fires nothing destructive, patches nothing,
 safe to re-run.
 

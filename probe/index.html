@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>afterglow 14.04 — p14 probe</title>
+<style>
+  :root{--bg:#0b0d10;--panel:#0e1116;--sunk:#11151b;--line:#1e2732;--fg:#c8ced8;--bright:#e6ebf2;--dim:#7c8798;--ok:#7fd0a0;--warn:#d8c07f;--bad:#d08a7f;--mono:Consolas,"DejaVu Sans Mono",monospace;--sans:"Segoe UI",system-ui,sans-serif}
+  *{box-sizing:border-box}
+  html,body{margin:0;padding:0;min-height:100%;background:var(--bg);color:var(--fg);font:15px/1.5 var(--sans)}
+  #brand{padding:14px 12px;border-bottom:1px solid var(--line);background:var(--panel);text-align:center}
+  #brand b{color:var(--bright);font-size:17px;font-weight:700;letter-spacing:.14em}
+  .wrap{max-width:760px;margin:0 auto;padding:22px 18px 60px}
+  h1{font-size:20px;color:var(--bright);margin:8px 0 4px}
+  .sub{color:var(--dim);margin:0 0 20px;font-size:13px}
+  .card{border:1px solid var(--line);border-radius:8px;background:var(--panel);padding:16px 18px;margin:0 0 16px}
+  .card h2{font-size:14px;letter-spacing:.08em;text-transform:uppercase;color:var(--ok);margin:0 0 10px}
+  a.btn{display:inline-block;margin:6px 8px 6px 0;padding:11px 18px;border-radius:6px;border:1px solid var(--ok);background:#12251b;color:var(--ok);text-decoration:none;font-weight:700;letter-spacing:.04em}
+  a.btn:hover{background:#173424}
+  a.alt{border-color:var(--line);background:var(--sunk);color:var(--fg)}
+  code{font:12.5px/1.5 var(--mono);color:#9fb3d0;background:var(--sunk);padding:2px 6px;border-radius:4px;word-break:break-all}
+  pre{font:12px/1.55 var(--mono);background:var(--sunk);border:1px solid var(--line);border-radius:6px;padding:12px;overflow-x:auto;color:#9fb3d0;white-space:pre-wrap}
+  ul{margin:8px 0 0;padding-left:20px}
+  li{margin:4px 0}
+  .ok{color:var(--ok)}.warn{color:var(--warn)}.bad{color:var(--bad)}
+  .byline{color:#4d5765;font:11px/1 var(--mono);text-align:center;margin-top:26px;letter-spacing:.06em}
+</style>
+</head>
+<body>
+<div id="brand"><b>afterglow · 14.04 · p14 probe</b></div>
+<div class="wrap">
+  <h1>Kernel capability probe — <span class="ok">p14</span></h1>
+  <p class="sub">Read-only. Fires no exploit, patches nothing, safe to re-run.</p>
+
+  <div class="card">
+    <h2>▶ Run the probe</h2>
+    <p style="margin:0 0 12px;color:var(--dim);font-size:13px">Open this on the PS4 browser. Keep the tab open and wait — the probe prints its results on screen.</p>
+    <a class="btn" href="launch.html?log=1&afterglow=probe&jitshm=1">Start p14 probe (with log)</a>
+    <a class="btn alt" href="launch.html?afterglow=probe">Start without log</a>
+  </div>
+
+  <div class="card">
+    <h2>📋 What we need back</h2>
+    <p style="margin:0 0 8px;color:var(--dim);font-size:13px">When it finishes, screenshot the whole on-screen log — or use the local server to capture text. The decisive lines are:</p>
+<pre>probe dioctl dce O_RDWR fd=.. cmds=17
+probe dioctl ctrl0=.. knote=.. c3eb0a=.. ... g_2f20=..</pre>
+  </div>
+
+  <div class="card">
+    <h2>👀 How to read it</h2>
+    <ul>
+      <li><span class="ok">knote=0x0</span> (or non-EINVAL) → ioctl registered a knote. Big lead.</li>
+      <li><span class="warn">ctrl0=e22</span> → baseline sane; other results matter.</li>
+      <li><span class="bad">all e1/e13/e16/e22</span> → ioctl surface is dead too; we move on.</li>
+      <li><span class="bad">console panic</span> → that is a result: tell us which command was last.</li>
+    </ul>
+  </div>
+
+  <div class="card">
+    <h2>🔗 Prefer the local server?</h2>
+    <p style="margin:0 0 8px;color:var(--dim);font-size:13px">The full tester package (with a log sink) is on GitHub:</p>
+    <a class="btn alt" href="https://github.com/idntusemodz/14.04-Webkit-Testing/tree/main/research">Research &amp; findings</a>
+    <a class="btn alt" href="https://github.com/idntusemodz/14.04-Webkit-Testing">Repository</a>
+  </div>
+
+  <p class="byline">afterglow · p14 (v32) · by well0nez/m0zz</p>
+</div>
+</body>
+</html>

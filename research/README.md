@@ -17,6 +17,7 @@ hardware corpus of 110 panic dumps / 121 panic rows / 591 AIO attempts
 - **[SESSION_2026-12-12_SUMMARY.md](SESSION_2026-12-12_SUMMARY.md)** — the
   narrative of the last session: what was tested, what died, what is left.
 - **[findings/](findings/)** — the individual write-ups.
+- **[../probe/](../probe/)** — the live p14 probe page (open on the PS4 browser).
 
 ---
 

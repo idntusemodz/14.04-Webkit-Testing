@@ -32,6 +32,7 @@ A browser-delivered PS4 jailbreak based on the **Akatsuki v3** / **PhantomHEN** 
 | `matrix.js` / `style.css` | UI |
 | `serve.py` | Local HTTP server for testing |
 | `research/` | Kernel escalation research, findings and probe write-ups (see below) |
+| `probe/` | **p14 capability probe** — open on the PS4 browser (no PC needed) |
 
 ---
 
@@ -143,6 +144,8 @@ dynamic process.
 
 Start with:
 
+- **[probe/](probe/)** — the live p14 probe. Open on the PS4 browser:
+  `https://idntusemodz.github.io/14.04-Webkit-Testing/probe/`
 - [research/README.md](research/README.md) — index + executive summary
 - [research/SESSION_2026-12-12_SUMMARY.md](research/SESSION_2026-12-12_SUMMARY.md) — session narrative
 - [research/PROBE_p14_dce_ioctl.md](research/PROBE_p14_dce_ioctl.md) — the open probe
