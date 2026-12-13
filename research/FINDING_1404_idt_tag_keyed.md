@@ -80,15 +80,34 @@ still applies to the hole.
 ## Two EINVALs that were our own missing argument
 
 `evf_trywait` and `osem_trywait` returned `EINVAL (22)` for **every** id,
-including their own, which looked like a defect but was not:
+including their own, which looked like a defect but was not. Both handlers
+mask-check their later arguments **before** they look the id up:
 
-- `evf_trywait(id, value_out, flags, 0)` — it rejects `arg1 == 0` before it
-  ever looks the id up (`cmp qword [rsi+8], 0; je EINVAL`).
-- `osem_trywait(id, count)` — it rejects `arg1 <= 0` the same way
-  (`cmp dword [rsi+8], 0; jle EINVAL`).
+- `evf_trywait(id, value_out, flags, timeout_out)`
+  - `(flags & 3)` must be `1` or `2` — `0` and `3` jump straight to EINVAL
+    (`and eax,3; je EINVAL`, `cmp eax,3; je EINVAL`)
+  - `(flags & 0x30)` must not be `0x30`
+  - `value_out` must be non-null (`cmp qword [rsi+8],0; je EINVAL`)
+  - if `timeout_out` is non-null, 8 bytes are copied out to it after the wait
+- `osem_trywait(id, count)`
+  - `count` must be `> 0` (`cmp dword [rsi+8],0; jle EINVAL`)
 
-p29 passed only the id. p30 passes `(id, out, 0, 0)` and `(id, 1)`, so the
-wait logic is actually reached. That is the only coverage gap this case had.
+p29 passed only the id, so neither handler ever reached its lookup. p30 added
+the extra arguments but left `evf`'s flags at `0`, which is the one value the
+mask rejects. p31 passes `(id, out, 1, 0)` and `(id, 1)`.
+
+The p30 run already showed the correction working on the osem side:
+
+| call | p29 | p30 |
+|---|---|---|
+| `osem_trywait(s)` own id | `-1/e22` | **`0`** — took the post, wait logic reached |
+| `osem_trywait(e)` foreign id | `-1/e22` | `-1/e3` — lookup reached, tag rejected |
+| `osem_trywait(n)` foreign id | `-1/e22` | `-1/e3` — same |
+| `evf_trywait(e)` own id | `-1/e22` | `-1/e22` — flags still 0 |
+
+`osem_trywait(s) = 0` is the important row: the semaphore was created with
+initial count 0, posted once, and the trywait consumed it. That is the wait
+state machine running, not an early rejection.
 
 ## Consequence
 

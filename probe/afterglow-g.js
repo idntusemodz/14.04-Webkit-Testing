@@ -4535,10 +4535,19 @@ export function runFuzz(ctx) {
     const tag = (Date.now() & 0xffff);
     const nE = nmblk("tf_e" + tag), nS = nmblk("tf_s" + tag), nN = nmblk("tf_n" + tag);
     const buf = alloc(0x500);
-    /* evf_trywait(id, value_out, flags, 0) and osem_trywait(id, count) both
-       reject a missing second argument with EINVAL (22), so the p29 run never
-       reached the wait logic at all -- every trywait line was the same early
-       rejection. These are the arguments that actually get through. */
+    /* Both waits take arguments past the id, and both reject the call before
+       they ever look the id up if those arguments are missing -- which is what
+       every EINVAL in the p29 and p30 runs was.
+
+         evf_trywait(id, value_out, flags, timeout_out)
+             flags is mask-checked: (flags & 3) must be 1 or 2 (0 and 3 are
+             rejected), and (flags & 0x30) must not be 0x30. value_out must be
+             non-null. 1 is the plain "wait for set" mode.
+         osem_trywait(id, count)
+             count must be > 0.
+
+       With those arguments the wait logic is actually reached, which is the
+       only part of the lifecycle p29 and p30 did not cover. */
     const out = alloc(0x40);
     let eId = -1, sId = -1, nId = -1;
 
@@ -4568,7 +4577,7 @@ export function runFuzz(ctx) {
       if (id < 0) continue;
       run("evf_set(" + t + ")", function () { return mk.call(FZNR.evf_set, id, 1); });
       run("evf_clear(" + t + ")", function () { return mk.call(FZNR.evf_clear, id, 0); });
-      run("evf_trywait(" + t + ")", function () { return mk.call(FZNR.evf_trywait, id, out.at, 0, 0); });
+      run("evf_trywait(" + t + ")", function () { return mk.call(FZNR.evf_trywait, id, out.at, 1, 0); });
       run("osem_post(" + t + ")", function () { return mk.call(FZNR.osem_post, id, 1); });
       run("osem_trywait(" + t + ")", function () { return mk.call(FZNR.osem_trywait, id, 1); });
       run("namedobj_delete(" + t + ")", function () { return mk.call(FZNR.namedobj_delete, id, 0); });
@@ -4584,7 +4593,7 @@ export function runFuzz(ctx) {
 
     if (eId >= 0) {
       run("stale-set-evf", function () { return mk.call(FZNR.evf_set, eId, 1); });
-      run("stale-trywait-evf", function () { return mk.call(FZNR.evf_trywait, eId, out.at, 0, 0); });
+      run("stale-trywait-evf", function () { return mk.call(FZNR.evf_trywait, eId, out.at, 1, 0); });
       run("stale-del-evf", function () { return mk.call(FZNR.evf_delete, eId); });
       run("stale-uctx-evf", function () { return mk.call(FZNR.thr_get_ucontext, eId, buf.at); });
     }
