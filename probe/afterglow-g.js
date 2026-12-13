@@ -4125,6 +4125,14 @@ export function runFuzz(ctx) {
     return s === null || s === "" ? d : s;
   };
   const pnum = function (k, d) { return parseInt(pget(k, String(d)), 10) | 0; };
+  /* &from=/&limit= are byte offsets and are naturally written in hex; pnum
+     parses base 10 only, which would turn "0x1000" into 0 and scan nothing. */
+  const phex = function (k, d) {
+    const s = pget(k, null);
+    if (s === null) return d >>> 0;
+    const n = parseInt(s, /^0x/i.test(s) ? 16 : 10);
+    return (isFinite(n) && n >= 0) ? (n >>> 0) : (d >>> 0);
+  };
 
   const out = { ok: false, step: pnum("step", 0), case: pget("case", "") };
 
@@ -4676,14 +4684,14 @@ export function runFuzz(ctx) {
     const res = {};
     const base = c.libkernelBase;
     if (!base) { res.noBase = 1; return res; }
-    const from = pnum("from", 0) >>> 0;
+    const from = phex("from", 0);
     /* One byte by default: four of the 298 superset stubs are not 16-aligned,
        so a 16-step scan silently loses them. The whole table sits in text
        0x479..0x2ba0, so the default window (0..0x4000) covers all of it for
        16K reads -- cheap even on a tired browser. &from=/&limit=/&step= still
        slice it when a full sweep is too much for one page load. */
     const step = Math.max(1, pnum("step", 1) | 0);
-    const limit = pnum("limit", 0x4000) >>> 0;
+    const limit = phex("limit", 0x4000);
     const end = from + limit;
     const found = {};
     let hits = 0, unaligned = 0;
