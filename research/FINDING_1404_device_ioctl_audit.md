@@ -201,6 +201,55 @@ one zero-length command `0x2000800b` is `_IO` and never dereferences `data`).
 So the ioctl ABI is well-formed; the open question is only what `vt[0x30]`
 does with `offset`.
 
+### The direct-map translator (`0x278f80`) — new
+
+Cross-referencing callers of the range function found an internal helper that
+reveals what `addr` means:
+
+```
+0x278f80(phys, len, flag):
+  for each window base W in {P1, P2, P3, P4} (BSS globals):
+      if W <= phys < W + size_W:
+          return 0x278320(dev, proc, (phys - W) + VA_BASE, len, flag)
+VA_BASE ∈ { 0x2000000000, 0x2500000000, 0x2600000000, 0x3000000000 }
+```
+
+So there are four **physical windows**, each with its own **direct-map VA base**.
+`0x278320`'s `addr` is therefore a *dmem-window VA*, not a raw physical
+address. The `[0, 0x4fffffffff]` bound in the ioctl covers all four windows,
+which is why it looked permissive.
+
+This is also the reason the ioctl cannot be turned into a physmap by simply
+passing `0x3000000000 + phys`: `0x278320` only acts on `vm_map` entries whose
+`entry->object` is **the caller's own dmem object** (found via
+`0x276030(proc, dmem_table + dev*0x1e0, 0)`). A foreign or absent object ends
+the walk with `ENOENT` (r13d = 2) — exactly what `q17=e2` shows.
+
+### Why `0xc0408013` alone is not a physmap
+
+`0x377f90` was read in full. It:
+
+* validates `mode <= 0xa`, VA 2 MB aligned, and a flag mask
+  (`andn`/`and 0xe0ffbf6f`/`or` at `0x377feb`),
+* rejects GPU-accessible allocations when `disable_razor` is on
+  (`0x378019`),
+* `malloc(0x102)` + `strlcpy(obj+0xd, name, 0x20)`, `obj->mode = mode`,
+* then `vm_map_insert(proc->vm_map, ..., prot, prot&0xff, flags|1, 0)`.
+
+The object it inserts is **fresh and has no page list**. The page-backing
+helper `0x3781d0` walks `obj->pages` (`[rbx+0x58]`) and wires the pages that
+are *already* in the object. A freshly inserted object has none, so
+`0xc0408013` + `0x80108017` cannot manufacture pages out of a physical
+offset. **No physmem primitive from this pair.**
+
+### The one unresolved target
+
+`0x80188008`'s `[[0x1a21b70]+0x30]` vtable call remains unresolved offline
+(the global is zero in the image). It is the only reachable dmem command that
+takes an arbitrary `offset` (`≤ 0xfc00000000`) rather than a 2 MB object, so
+it is the only remaining candidate — and it can only be characterised at
+runtime.
+
 ## Method note
 
 `_dev_ioctl.py` / `_dev_ioctl_scan.py` enumerate the `cdevsw` table, extract
