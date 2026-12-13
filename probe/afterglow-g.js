@@ -2681,6 +2681,20 @@ const SUPERSET = [
   661,662,663,664,665,666,667,668,669,670,671,672,673,674,675,676,677
 ];
 
+/* Compress a sorted list of numbers into "a-b,c,d-e" so a long list still fits
+   on one television line. */
+function compactRanges(nums) {
+  const parts = [];
+  let i = 0;
+  while (i < nums.length) {
+    let j = i;
+    while (j + 1 < nums.length && nums[j + 1] === nums[j] + 1) j++;
+    parts.push(i === j ? String(nums[i]) : nums[i] + "-" + nums[j]);
+    i = j + 1;
+  }
+  return parts.join(",");
+}
+
 function scanSonyStubs() {
   if (STATE.sonyStubs) return STATE.sonyStubs;
   const c = host();
@@ -4723,15 +4737,7 @@ export function runFuzz(ctx) {
     res.unaligned = unaligned;
 
     /* Compact ranges, so 680 possible numbers fit on a television screen. */
-    const parts = [];
-    let i = 0;
-    while (i < nums.length) {
-      let j = i;
-      while (j + 1 < nums.length && nums[j + 1] === nums[j] + 1) j++;
-      parts.push(i === j ? String(nums[i]) : nums[i] + "-" + nums[j]);
-      i = j + 1;
-    }
-    res.ranges = parts.join(",");
+    res.ranges = compactRanges(nums);
 
     /* The Sony range on its own, because that is the part we audit. */
     const sony = [];
@@ -4751,10 +4757,10 @@ export function runFuzz(ctx) {
     const full = (from === 0 && end >= 0x2c00);
     res.full = full;
     if (full) {
-      res.missing = miss.join(",");
+      res.missing = compactRanges(miss);
       res.missingCount = miss.length;
     }
-    res.extra = extra.join(",");
+    res.extra = compactRanges(extra);
     res.extraCount = extra.length;
 
     /* Cache the addresses so a later case in the same page load gets them free. */
