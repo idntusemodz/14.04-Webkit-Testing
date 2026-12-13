@@ -4187,112 +4187,192 @@ export function runFuzz(ctx) {
     return res;
   };
 
+  /* Every one of these Sony entry points takes a POINTER to a parameter block
+     (arg0 lands in rsi), never the values themselves, and a freshly created
+     object's id comes back in rax. The first hardware run passed plain
+     values, so the handler read them as addresses and bailed out with EINVAL.
+     Each block below mirrors the handler field for field; anything left
+     unset stays zero, so a field we guessed wrong makes the handler reject
+     early instead of following a bogus pointer. */
+  const pblk = function (n) { return alloc(n); };
+  const setId = function (b, id) { mk.u32(b, 0, id); };
+  /* The create calls copy a fixed 0x20 bytes out of the name pointer, so the
+     string gets its own page-safe block rather than sitting at the end of a
+     tight allocation. */
+  const nmblk = function (s) {
+    const b = pblk(0x40);
+    for (let i = 0; i < s.length && i < 0x3f; i++) b.u8[i] = s.charCodeAt(i) & 0xff;
+    return b;
+  };
+
   const evfCase = function () {
     const res = {};
-    const nm = mk.cstr("kp_evf_" + (Date.now() & 0xffff));
-    const attr = alloc(0x20);
-    const idb = alloc(4); mk.u32(idb, 0, 0xffffffff);
-    const r = mk.call(FZNR.evf_create, nm.at, attr.at, idb.at);
-    const id = mk.g32(idb, 0);
-    res.create = r.rv; res.id = id;
-    if (r.rv !== 0 || id === 0xffffffff) return res;
-    res.set = mk.call(FZNR.evf_set, id, 1).rv;
-    res.clear = mk.call(FZNR.evf_clear, id, 1).rv;
-    res.trywait = mk.call(FZNR.evf_trywait, id, 1, 0).rv;
-    res.cancel = mk.call(FZNR.evf_cancel, id, 0).rv;
-    res.close = mk.call(FZNR.evf_close, id).rv;
-    res.del1 = mk.call(FZNR.evf_delete, id).rv;
-    res.del2 = mk.call(FZNR.evf_delete, id).rv;
+    const nm = nmblk("kp_evf_" + (Date.now() & 0xffff));
+    /* create: [0]=name ptr, [8]=attr word (0 is valid), [0x10]=user qword */
+    const at = pblk(0x20);
+    mk.ptr(at, 0, nm.at);
+    const c = mk.call(FZNR.evf_create, at.at);
+    res.create = c.rv;
+    if (c.rv < 0) {
+      if (c.nostub) res.nostub = 1;
+      if (c.err !== undefined) res.err = c.err;
+      return res;
+    }
+    const id = c.rv >>> 0;
+    res.id = id;
+    /* set/clear: [0]=id, [8]=mask as a qword */
+    const op = pblk(0x10); setId(op, id); mk.u32(op, 8, 1);
+    res.set = mk.call(FZNR.evf_set, op.at).rv;
+    res.clear = mk.call(FZNR.evf_clear, op.at).rv;
+    /* delete/close: [0]=id */
+    const one = pblk(0x10); setId(one, id);
+    res.del1 = mk.call(FZNR.evf_delete, one.at).rv;
+    res.del2 = mk.call(FZNR.evf_delete, one.at).rv;
+    res.close = mk.call(FZNR.evf_close, one.at).rv;
     return res;
   };
 
   const osemCase = function () {
     const res = {};
-    const nm = mk.cstr("kp_osem_" + (Date.now() & 0xffff));
-    const attr = alloc(0x20);
-    const idb = alloc(4); mk.u32(idb, 0, 0xffffffff);
-    const r = mk.call(FZNR.osem_create, nm.at, attr.at, 1, 1, idb.at);
-    const id = mk.g32(idb, 0);
-    res.create = r.rv; res.id = id;
-    if (r.rv !== 0 || id === 0xffffffff) return res;
-    res.post = mk.call(FZNR.osem_post, id, 1).rv;
-    res.trywait = mk.call(FZNR.osem_trywait, id).rv;
-    res.cancel = mk.call(FZNR.osem_cancel, id, 0).rv;
-    res.close = mk.call(FZNR.osem_close, id).rv;
-    res.del1 = mk.call(FZNR.osem_delete, id).rv;
-    res.del2 = mk.call(FZNR.osem_delete, id).rv;
+    const nm = nmblk("kp_osem_" + (Date.now() & 0xffff));
+    /* create: [0]=name, [8]=attr, [0x10]=init count, [0x18]=max count */
+    const at = pblk(0x20);
+    mk.ptr(at, 0, nm.at);
+    mk.u32(at, 0x10, 0);
+    mk.u32(at, 0x18, 1);
+    const c = mk.call(FZNR.osem_create, at.at);
+    res.create = c.rv;
+    if (c.rv < 0) {
+      if (c.nostub) res.nostub = 1;
+      if (c.err !== undefined) res.err = c.err;
+      return res;
+    }
+    const id = c.rv >>> 0;
+    res.id = id;
+    /* post/trywait: [0]=id, [8]=count, which must be > 0 */
+    const op = pblk(0x10); setId(op, id); mk.u32(op, 8, 1);
+    res.post = mk.call(FZNR.osem_post, op.at).rv;
+    res.trywait = mk.call(FZNR.osem_trywait, op.at).rv;
+    /* delete/close: [0]=id */
+    const one = pblk(0x10); setId(one, id);
+    res.del1 = mk.call(FZNR.osem_delete, one.at).rv;
+    res.del2 = mk.call(FZNR.osem_delete, one.at).rv;
+    res.close = mk.call(FZNR.osem_close, one.at).rv;
     return res;
   };
 
   const namedobjCase = function () {
     const res = {};
-    const nm = mk.cstr("kp_no_" + (Date.now() & 0xffff));
-    const attr = alloc(0x20);
-    const idb = alloc(4); mk.u32(idb, 0, 0xffffffff);
-    const r = mk.call(FZNR.namedobj_create, nm.at, 1, attr.at, idb.at);
-    const id = mk.g32(idb, 0);
-    res.create = r.rv; res.id = id;
-    if (r.rv !== 0 || id === 0xffffffff) return res;
-    res.del1 = mk.call(FZNR.namedobj_delete, id).rv;
-    res.del2 = mk.call(FZNR.namedobj_delete, id).rv;
+    const nm = nmblk("kp_no_" + (Date.now() & 0xffff));
+    /* create: [0]=name, [0x10]=type; the object is published under
+       0x1000|type, and delete passes that type back as a u16 at [8]. */
+    const at = pblk(0x20);
+    mk.ptr(at, 0, nm.at);
+    const c = mk.call(FZNR.namedobj_create, at.at);
+    res.create = c.rv;
+    if (c.rv < 0) {
+      if (c.nostub) res.nostub = 1;
+      if (c.err !== undefined) res.err = c.err;
+      return res;
+    }
+    const id = c.rv >>> 0;
+    res.id = id;
+    const dl = pblk(0x10); setId(dl, id);
+    res.del1 = mk.call(FZNR.namedobj_delete, dl.at).rv;
+    res.del2 = mk.call(FZNR.namedobj_delete, dl.at).rv;
     return res;
   };
 
   const blockpoolCase = function () {
     const res = {};
-    const nm = mk.cstr("kp_bp_" + (Date.now() & 0xffff));
-    const idb = alloc(4); mk.u32(idb, 0, 0xffffffff);
-    const r = mk.call(FZNR.blockpool_open, nm.at, idb.at);
-    const id = mk.g32(idb, 0);
-    res.open = r.rv; res.id = id;
-    if (r.rv !== 0 || id === 0xffffffff) return res;
-    const mem = alloc(0x1000);
-    res.map = mk.call(FZNR.blockpool_map, id, mem.at, 0x1000, 0).rv;
-    res.unmap1 = mk.call(FZNR.blockpool_unmap, id, mem.at).rv;
-    res.unmap2 = mk.call(FZNR.blockpool_unmap, id, mem.at).rv;
-    res.move = mk.call(FZNR.blockpool_move, id, 0, 0).rv;
+    /* open: [0]=flags dword; only 0x500000 may be set, so 0 is accepted. */
+    const fl = pblk(0x10);
+    const c = mk.call(FZNR.blockpool_open, fl.at);
+    res.open = c.rv;
+    if (c.rv < 0) {
+      if (c.nostub) res.nostub = 1;
+      if (c.err !== undefined) res.err = c.err;
+      return res;
+    }
+    res.id = c.rv >>> 0;
+    /* map/unmap/move take {offset, size, ...} and check them against the
+       pool window, whose base userland cannot know, so a zeroed block is
+       refused by the range test before any pointer is followed. */
+    const m = pblk(0x28);
+    res.map = mk.call(FZNR.blockpool_map, m.at).rv;
+    res.unmap = mk.call(FZNR.blockpool_unmap, m.at).rv;
+    res.move = mk.call(FZNR.blockpool_move, m.at).rv;
     return res;
   };
 
   const uctxCase = function () {
     const res = {};
     const tidb = alloc(8);
-    mk.call(S.thr_self, tidb.at);
-    const tid = mk.g32(tidb, 0);
-    const buf = alloc(0x200);
+    const sb = mk.call(S.thr_self, tidb.at);
+    let tid = mk.g32(tidb, 0);
+    if (!tid && sb.rv > 0) tid = sb.rv;
     res.tid = tid;
-    res.get = mk.call(FZNR.thr_get_ucontext, tid, buf.at).rv;
-    res.suspend = mk.call(FZNR.thr_suspend_ucontext, tid).rv;
-    res.resume = mk.call(FZNR.thr_resume_ucontext, tid).rv;
+    /* get: [0]=tid dword, [8]=buffer the context is copied out to. The
+       suspend/resume pair is left out on purpose: aimed at our own thread
+       it would park the caller and look exactly like an oracle freeze. */
+    const buf = alloc(0x400);
+    const p = pblk(0x20); setId(p, tid); mk.ptr(p, 8, buf.at);
+    res.get = mk.call(FZNR.thr_get_ucontext, p.at).rv;
+    const p2 = pblk(0x20); setId(p2, 0x7fffffff); mk.ptr(p2, 8, buf.at);
+    res.getBad = mk.call(FZNR.thr_get_ucontext, p2.at).rv;
     return res;
   };
 
   const vqallCase = function () {
     const res = {};
-    const buf = alloc(0x200);
-    mk.u32(buf, 0, 0x200);
-    res.vq = mk.call(FZNR.virtual_query_all, 0, buf.at).rv;
-    res.vq2 = mk.call(FZNR.virtual_query, buf.at, 0, 0).rv;
-    res.mname = mk.call(FZNR.mname, 0, buf.at, 0x200).rv;
+    const buf = alloc(0x400);
+    /* query_all: [0]=out buffer, [8]=entry count, [0x10]=stop limit
+       (0 keeps it to one entry), [0x20] must be 0x40000000. */
+    const p = pblk(0x28);
+    mk.ptr(p, 0, buf.at); mk.u32(p, 8, 1); mk.u32(p, 0x20, 0x40000000);
+    res.vq = mk.call(FZNR.virtual_query_all, p.at).rv;
+    /* virtual_query: [0]=address, [8]=size */
+    const q = pblk(0x20);
+    res.vq1 = mk.call(FZNR.virtual_query, q.at).rv;
+    /* mname: [0]=address, [8]=out buffer, [0x10]=length. Address 0 is below
+       the pool window, so this one always lands on the range check. */
+    const m = pblk(0x20);
+    mk.ptr(m, 8, buf.at); mk.u32(m, 0x10, 0x40);
+    res.mname = mk.call(FZNR.mname, m.at).rv;
     return res;
   };
 
   const uevtCase = function () {
     const res = {};
-    const buf = alloc(0x40);
-    res.uevt = mk.call(FZNR.set_uevt, 0, buf.at).rv;
-    res.utc = mk.call(FZNR.utc_to_localtime, 0, buf.at).rv;
-    res.l2u = mk.call(FZNR.localtime_to_utc, 0, buf.at).rv;
+    const buf = alloc(0x80);
+    /* set_uevt is a bare `xor eax,eax; ret` in 14.04 - nothing to pass. */
+    res.uevt = mk.call(FZNR.set_uevt).rv;
+    /* utc/localtime take one pointer to a tm-shaped block */
+    res.utc = mk.call(FZNR.utc_to_localtime, buf.at).rv;
+    res.l2u = mk.call(FZNR.localtime_to_utc, buf.at).rv;
     return res;
   };
 
   const thrnameCase = function () {
     const res = {};
-    const buf = alloc(0x40);
-    res.name = mk.call(FZNR.thr_get_name, 0, buf.at, 0x40).rv;
-    res.chicken = mk.call(FZNR.set_chicken_switches, 0, 0).rv;
-    res.cpumode = mk.call(FZNR.cpumode_yield, 0, 0, 0).rv;
-    res.page = mk.call(FZNR.get_phys_page_size).rv;
+    const tidb = alloc(8);
+    const sb = mk.call(S.thr_self, tidb.at);
+    let tid = mk.g32(tidb, 0);
+    if (!tid && sb.rv > 0) tid = sb.rv;
+    const buf = alloc(0x80);
+    res.tid = tid;
+    /* get_name: [0]=tid, [8]=out buffer; the kernel copies strlen+1 bytes */
+    const p = pblk(0x20); setId(p, tid); mk.ptr(p, 8, buf.at);
+    res.name = mk.call(FZNR.thr_get_name, p.at).rv;
+    /* chicken switches are OR-ed into the proc flags, so a zero word is the
+       only value that leaves the process untouched. */
+    const ck = pblk(0x10);
+    res.chicken = mk.call(FZNR.set_chicken_switches, ck.at).rv;
+    res.cpumode = mk.call(FZNR.cpumode_yield).rv;
+    /* get_phys_page_size: [0]=address, [8]=out qword ptr (must be non-NULL) */
+    const g = pblk(0x20); mk.ptr(g, 8, buf.at);
+    res.page = mk.call(FZNR.get_phys_page_size, g.at).rv;
+    res.ps = mk.g32(buf, 0);
     return res;
   };
 
