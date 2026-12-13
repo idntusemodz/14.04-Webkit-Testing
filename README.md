@@ -2,7 +2,7 @@
 
 **Target:** PS4 Firmware 14.04 (also supports 14.00, 14.02)  
 **Method:** Browser-based WebKit exploit → afterglow kernel exploit → GoldHEN / PS4-HEN  
-**Status:** Static verification complete — hardware run pending
+**Status:** WebKit userland stage works; kernel escalation still open (see [research/](research/))
 
 ---
 
@@ -31,6 +31,7 @@ A browser-delivered PS4 jailbreak based on the **Akatsuki v3** / **PhantomHEN** 
 | `core.js` / `int64.js` / `mem.js` | Exploit primitives |
 | `matrix.js` / `style.css` | UI |
 | `serve.py` | Local HTTP server for testing |
+| `research/` | Kernel escalation research, findings and probe write-ups (see below) |
 
 ---
 
@@ -110,8 +111,42 @@ Full offset table in `ps4_offsets.js` (FW 11.00–14.04).
 | `hen1404.bin` hook RVAs | ✅ Both present as LE32 |
 | Referrer guard fix | ✅ |
 | Hardware run on 14.04 | ⏳ Pending |
+| Kernel escalation lane mapped | ✅ 2026-12-12 (see `research/`) |
 
 See `HANDOFF.md` and `README_1404_STATUS.md` for full technical details and failure triage.
+
+---
+
+## Kernel escalation research (2026-12-12)
+
+The WebKit userland stage (UAF → arbitrary read/write) is byte-identical to
+14.02 and works. The **kernel escalation is the open problem**. The research
+folder records every lane that was tested against the decrypted 14.04 kernel
+and a hardware panic corpus.
+
+Headline results:
+
+| Lane | Verdict |
+|---|---|
+| `apm_clone` UAF (the 14.02 chain) | ❌ handler deleted in 14.04 |
+| `/dev/dce` AIO race (CumHen "glycerin") | ❌ structurally dead (read completes on submit, delete only reaps completed) |
+| `/dev/dce` + `/dev/dipsw` kqueue | ❌ EINVAL for every filter |
+| kevent/knote UAF (Peabl) | ❌ no reachable device with a working kqfilter |
+| AIO multi-wait mode-0 | ❌ patched |
+| `ffs_mount` overflow / CVE-2026-49415 / umtx | ❌ not portable |
+| **`/dev/dce` ioctl dispatcher** | ⏳ **untested — p14 probe shipped** |
+
+Key structural fact: 14.04 enforces a **provenance gate** at syscall entry,
+keyed on `PT_DYNAMIC`. Dynamic SELFs (the WebKit content process) are gated;
+static SELFs are not. Any browser-lane bug must therefore be reachable from a
+dynamic process.
+
+Start with:
+
+- [research/README.md](research/README.md) — index + executive summary
+- [research/SESSION_2026-12-12_SUMMARY.md](research/SESSION_2026-12-12_SUMMARY.md) — session narrative
+- [research/PROBE_p14_dce_ioctl.md](research/PROBE_p14_dce_ioctl.md) — the open probe
+- [research/findings/](research/findings/) — individual write-ups
 
 ---
 
