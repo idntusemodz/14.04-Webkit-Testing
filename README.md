@@ -32,7 +32,7 @@ A browser-delivered PS4 jailbreak based on the **Akatsuki v3** / **PhantomHEN** 
 | `matrix.js` / `style.css` | UI |
 | `serve.py` | Local HTTP server for testing |
 | `research/` | Kernel escalation research, findings and probe write-ups (see below) |
-| `probe/` | **p14 capability probe** — open on the PS4 browser (no PC needed) |
+| `probe/` | **p15 capability probe** — open on the PS4 browser (no PC needed) |
 
 ---
 
@@ -135,7 +135,8 @@ Headline results:
 | kevent/knote UAF (Peabl) | ❌ no reachable device with a working kqfilter |
 | AIO multi-wait mode-0 | ❌ patched |
 | `ffs_mount` overflow / CVE-2026-49415 / umtx | ❌ not portable |
-| **`/dev/dce` ioctl dispatcher** | ⏳ **untested — p14 probe shipped** |
+| `/dev/dce` ioctl `0x80088209` (knote) | ❌ hardcoded `return 0`; callee is a knlist drop |
+| **`/dev/dce` ioctl `0xc0588212`** | ⏳ **ungated create/destroy table — p15 probe shipped** |
 
 Key structural fact: 14.04 enforces a **provenance gate** at syscall entry,
 keyed on `PT_DYNAMIC`. Dynamic SELFs (the WebKit content process) are gated;
@@ -144,11 +145,12 @@ dynamic process.
 
 Start with:
 
-- **[probe/](probe/)** — the live p14 probe. Open on the PS4 browser:
+- **[probe/](probe/)** — the live p15 probe. Open on the PS4 browser:
   `https://idntusemodz.github.io/14.04-Webkit-Testing/probe/`
 - [research/README.md](research/README.md) — index + executive summary
 - [research/SESSION_2026-12-12_SUMMARY.md](research/SESSION_2026-12-12_SUMMARY.md) — session narrative
-- [research/PROBE_p14_dce_ioctl.md](research/PROBE_p14_dce_ioctl.md) — the open probe
+- [research/FINDING_1404_dce_ioctl.md](research/FINDING_1404_dce_ioctl.md) — p14 verdict + the create/destroy table
+- [research/PROBE_p15_dce_ctx.md](research/PROBE_p15_dce_ctx.md) — the open probe
 - [research/findings/](research/findings/) — individual write-ups
 
 ---

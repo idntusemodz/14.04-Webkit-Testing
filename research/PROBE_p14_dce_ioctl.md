@@ -1,5 +1,10 @@
 # p14 probe — `/dev/dce` ioctl surface
 
+> **Superseded by [PROBE_p15_dce_ctx.md](PROBE_p15_dce_ctx.md).** p14 ran and
+> its result is in [FINDING_1404_dce_ioctl.md](FINDING_1404_dce_ioctl.md): the
+> knote branch is a hardcoded `return 0`, and the zeroed buffer never reached
+> the `0xc0588212` create path. p15 fixes that.
+
 **Public URL (no PC needed):**
 `https://idntusemodz.github.io/14.04-Webkit-Testing/probe/`
 

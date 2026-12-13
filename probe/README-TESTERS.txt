@@ -1,4 +1,4 @@
-afterglow 14.04 -- CAPABILITY PROBE p14 (testers)
+﻿afterglow 14.04 -- CAPABILITY PROBE p15 (testers)
 ================================================
 
 WHAT THIS DOES
@@ -377,3 +377,58 @@ RUN:
 
 Send back the whole log. The "probe dioctl" line is what decides whether the
 ioctl surface is live.
+
+
+===============================================================================
+UPDATE (p15): p14 came back. The ioctl dispatcher answers EINVAL for every
+command it does not recognise, and it returned 0x0 for the "knote" command --
+but that is a mirage: the 0x80088209 branch ends in "xor r13d, r13d", a
+hardcoded return 0, and the callee is a knlist walk that creates nothing. So
+the knote idea stays dead.
+
+What p14 DID expose is a bug in p14 itself. Every command was fired with a
+ZEROED buffer, and the one branch that reads the buffer -- 0xc0588212 -- tests
+"id & 0xf0" and returns EINVAL when it is zero. So the create/destroy/query
+path was never actually exercised. p15 fixes that with a shaped buffer:
+
+    [0x00] u32  mode   0 = create, 1 = destroy, 2 = query
+    [0x04] u32  id     1..0xff, multiple of 0x10  (we use 0x10)
+    [0x08] u64  out    create writes a handle here
+    [0x10] u64  out    create writes a second handle here
+
+The kernel handler (0xffffffffcab9591f) is UNGATED -- no credential test at
+all -- and it manages a per-thread linked list of 0x630-byte objects keyed by
+that user-chosen id: create allocates and links, destroy unlinks and frees,
+query copies three qwords back to userland.
+
+NEW LINE
+
+    probe dcectx dce fd=.. cmd=0xc0588212 (shaped buffer)
+    probe dcectx create mode=0 id=0x10 (may block up to 100 ticks)
+    probe dcectx q0=e22 d0=e22 bi=e22 bm=e22 new=0x0 out=.. dup=e16 q1=0x0
+                 d1=0x0 d2=e22 r1=0x0 d3=0x0 created=y
+
+  q0  query  an id that does not exist        -> e22 (EINVAL) expected
+  d0  destroy an id that does not exist       -> e22 (EINVAL) expected
+  bi  create with id 0                        -> e22 (fails the & 0xf0 test)
+  bm  unknown mode 9                          -> e22 (falls to default)
+  new create mode 0, id 0x10                  -> 0x0 if the object was made
+  out two qwords the kernel wrote back        -> possible kernel pointer leak
+  dup second create, same id                  -> e16 (EBUSY) if the id is live
+  q1  query the live object                   -> 0x0
+  d1  destroy it                              -> 0x0
+  d2  destroy it again                        -> e22, i.e. NO double free
+  r1  re-create the same id                   -> 0x0 if the id was released
+  d3  final cleanup                           -> 0x0
+
+  "created=n" with new=e1 means the handler ran but refused; the object is
+  already freed in that case, so nothing is left behind. If the console hangs
+  or panics right after the "create" line, that is the finding: the handler
+  is unsafe at that step and the last logged field names it. Nothing outside
+  our own 64-byte buffer is written, and every object we create is destroyed.
+
+RUN:
+    http://<PC-IP>:8000/launch.html?log=1&afterglow=probe&jitshm=1
+
+Send back the whole log. The "probe dcectx" lines decide whether this
+ungated create/destroy table is the primitive we have been looking for.

@@ -1,4 +1,4 @@
-# 14.04 Kernel Escalation Research
+﻿# 14.04 Kernel Escalation Research
 
 This folder holds the kernel-side research for the PS4 **14.04** port. The
 WebKit userland stage already works; everything here is about the missing
@@ -17,7 +17,7 @@ hardware corpus of 110 panic dumps / 121 panic rows / 591 AIO attempts
 - **[SESSION_2026-12-12_SUMMARY.md](SESSION_2026-12-12_SUMMARY.md)** — the
   narrative of the last session: what was tested, what died, what is left.
 - **[findings/](findings/)** — the individual write-ups.
-- **[../probe/](../probe/)** — the live p14 probe page (open on the PS4 browser).
+- **[../probe/](../probe/)** — the live p15 probe page (open on the PS4 browser).
 
 ---
 
@@ -34,7 +34,8 @@ hardware corpus of 110 panic dumps / 121 panic rows / 591 AIO attempts
 | `ffs_mount` overflow (Celsius) | ❌ Patched in 13.50 | — |
 | CVE-2026-49415 execve TOCTOU | ❌ Shape absent | — |
 | CVE-2024-43102 umtx | ❌ Not a PS4 bug | — |
-| **`/dev/dce` ioctl dispatcher** | ⏳ **Untested — p14 probe shipped** | Real dispatcher, ~17 commands, 0 ioctl calls in entire corpus |
+| `/dev/dce` ioctl `0x80088209` (knote) | ❌ **Hardcoded return 0** | p14 hardware run: `xor r13d,r13d`; callee is a knlist drop, not a create |
+| **`/dev/dce` ioctl `0xc0588212`** | ⏳ **Ungated create/destroy table — p15 probe shipped** | Per-thread `0x630`-byte objects keyed by an 8-bit user id |
 
 ---
 
@@ -77,12 +78,20 @@ corruption primitive on its own.
 | `0x40808214` | 🔒 cred | `caba37d0` |
 | `0x8de88211` | 🔒 cred | `caba2f20` |
 
-The whole hardware corpus contains **zero** ioctl calls — this surface has
-never been probed. `0x80088209` drops into the same `kern_event` knlist code
-that `d_kqfilter` fails to reach, so it is the most interesting branch.
+The whole hardware corpus contained **zero** ioctl calls before p14. p14 ran
+the full command sweep: `0x80088209` returned `0x0`, but that branch ends in a
+hardcoded `xor r13d, r13d` and its callee is a knlist *drop*, not a create — so
+the knote lane stays closed.
 
-See [findings/FINDING_1404_bonk_dce_closed.md](findings/FINDING_1404_bonk_dce_closed.md)
-and the p14 probe write-up.
+What p14 exposed is `0xc0588212` → `0xffffffffcab9591f`: an **ungated**
+per-thread table of `0x630`-byte objects keyed by an 8-bit, `0x10`-aligned user
+id, with create / query / destroy modes. p14 never reached it because it sent a
+zeroed buffer and the handler rejects `id & 0xf0 == 0`. p15 sends a shaped
+buffer and drives the full lifecycle.
+
+See [FINDING_1404_dce_ioctl.md](FINDING_1404_dce_ioctl.md),
+[PROBE_p15_dce_ctx.md](PROBE_p15_dce_ctx.md), and
+[findings/FINDING_1404_bonk_dce_closed.md](findings/FINDING_1404_bonk_dce_closed.md).
 
 ---
 

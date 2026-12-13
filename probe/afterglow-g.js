@@ -2423,6 +2423,94 @@ function probeDceIoctl() {
   return parts.join(" ");
 }
 
+/* ---------------------------------- /dev/dce ioctl: context lifecycle (p15)
+
+   p14 fired every command with an all-zero buffer, so the one dispatcher
+   branch that actually reads the buffer -- 0xc0588212 -- rejected every call
+   at its own validation test. p15 sends a SHAPED buffer instead:
+
+        [0x00] u32  mode   0 = create, 1 = destroy, 2 = query
+        [0x04] u32  id     1..0xff, must be a multiple of 0x10
+        [0x08] u64  out    create writes a handle here
+        [0x10] u64  out    create writes a second handle here
+
+   Kernel: d_ioctl 0xc0588212 -> 0xffffffffcab9591f (ungated, no cred call)
+
+        id = data[4]
+        if (id > 0xff || (id & 0xf0) == 0) return EINVAL     <- p14 died here
+        mode 0: kmalloc(0x630) + kmalloc(0x18), link into td+0x70,
+                caba3510(td, &ctx[0x10], &ctx[0x18], &ctx[0xc])
+        mode 1: unlink from td+0x70, caba1f50(ctx[0xc], td[0x80]),
+                kfree(ctx[0x620]) then kfree(ctx)
+        mode 2: read ctx->ring[sub->[8]], advance mod sub->[0], copy 3 qwords
+                back into data[8..0x18]
+
+   Order is deliberate. The two no-node calls run first and must answer
+   EINVAL: that proves the handler reached our buffer and the list is empty.
+   Only then is a single create issued, and every step is logged before it is
+   sent, so if create sleeps (caba3510 can wait up to 100 ticks) the last log
+   line names it. Nothing outside our own 64-byte buffer is written; every
+   object we create is destroyed again; safe to re-run. */
+function probeDceCtx() {
+  const fd = sc(S.open, cstr("/dev/dce").at, 2).i32;
+  if (fd < 0) { say("probe dcectx dce O_RDWR failed e" + host().errno()); return null; }
+
+  const CMD = 0xc0588212;
+  const parts = [];
+  let created = null;
+
+  /* mode/id in, {ret, buf} out; ret is "e<errno>" or "0x<value>" */
+  function fire(tag, mode, id) {
+    const buf = alloc(64);
+    buf.u8.fill(0);
+    buf.dv.setUint32(0, mode >>> 0, true);
+    buf.dv.setUint32(4, id >>> 0, true);
+    let rv;
+    try { rv = sc(S.ioctl, fd, CMD, buf.at).i32; }
+    catch (e) { parts.push(tag + "=threw"); return null; }
+    if (rv === -1) { parts.push(tag + "=e" + host().errno()); return null; }
+    parts.push(tag + "=0x" + (rv >>> 0).toString(16));
+    return buf;
+  }
+
+  say("probe dcectx dce fd=" + fd + " cmd=0xc0588212 (shaped buffer)");
+
+  /* --- baseline: handler must read the buffer and answer EINVAL --------- */
+  fire("q0", 2, 0x10);   /* query an id that does not exist        -> EINVAL */
+  fire("d0", 1, 0x10);   /* destroy an id that does not exist      -> EINVAL */
+  fire("bi", 0, 0x00);   /* create with id 0  -> fails (id & 0xf0) -> EINVAL */
+  fire("bm", 9, 0x10);   /* unknown mode      -> falls to default  -> EINVAL */
+
+  const sane = (parts[0] === "q0=e22" && parts[1] === "d0=e22");
+  if (!sane) {
+    sc(S.close, fd);
+    parts.push("skip=baseline");
+    say("probe dcectx " + parts.join(" "));
+    return parts;
+  }
+
+  /* --- one create, then the whole lifecycle on that single id ---------- */
+  say("probe dcectx create mode=0 id=0x10 (may block up to 100 ticks)");
+  const c = fire("new", 0, 0x10);
+  if (c) {
+    created = true;
+    const q = [];
+    for (let off = 8; off <= 0x14; off += 4) q.push((c.dv.getUint32(off, true) >>> 0).toString(16));
+    parts.push("out=" + q.join(":"));
+    fire("dup", 0, 0x10);   /* second create, same id   -> EBUSY */
+    fire("q1",  2, 0x10);   /* query the live context   -> 0 */
+    fire("d1",  1, 0x10);   /* destroy it               -> 0 */
+    fire("d2",  1, 0x10);   /* destroy again            -> EINVAL, no double free */
+    fire("r1",  0, 0x10);   /* re-create the same id    -> 0 */
+    fire("d3",  1, 0x10);   /* clean up                 -> 0 */
+  }
+
+  sc(S.close, fd);
+  parts.push("created=" + (created ? "y" : "n"));
+  say("probe dcectx " + parts.join(" "));
+  return parts;
+}
+
 function probeOpenCandidates() {
   const out = [];
   for (let i = 0; i < CANDIDATES.length; i++) {
@@ -2930,6 +3018,8 @@ export function probeAfterglow(ctx) {
   catch (e) { say("probe glyc   threw " + (e && e.message)); }
   try { probeDceIoctl(); }
   catch (e) { say("probe dioctl threw " + (e && e.message)); }
+  try { probeDceCtx(); }
+  catch (e) { say("probe dcectx threw " + (e && e.message)); }
   try { probeCensus(); }
   catch (e) { say("probe census   threw " + (e && e.message)); }
   try { probeUngated(); }

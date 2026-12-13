@@ -1,9 +1,9 @@
-<!doctype html>
+﻿<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width,initial-scale=1" />
-<title>afterglow 14.04 — p14 probe</title>
+<title>afterglow 14.04 — p15 probe</title>
 <style>
   :root{--bg:#0b0d10;--panel:#0e1116;--sunk:#11151b;--line:#1e2732;--fg:#c8ced8;--bright:#e6ebf2;--dim:#7c8798;--ok:#7fd0a0;--warn:#d8c07f;--bad:#d08a7f;--mono:Consolas,"DejaVu Sans Mono",monospace;--sans:"Segoe UI",system-ui,sans-serif}
   *{box-sizing:border-box}
@@ -27,32 +27,45 @@
 </style>
 </head>
 <body>
-<div id="brand"><b>afterglow · 14.04 · p14 probe</b></div>
+<div id="brand"><b>afterglow · 14.04 · p15 probe</b></div>
 <div class="wrap">
-  <h1>Kernel capability probe — <span class="ok">p14</span></h1>
+  <h1>Kernel capability probe — <span class="ok">p15</span></h1>
   <p class="sub">Read-only. Fires no exploit, patches nothing, safe to re-run.</p>
 
   <div class="card">
     <h2>▶ Run the probe</h2>
     <p style="margin:0 0 12px;color:var(--dim);font-size:13px">Open this on the PS4 browser. Keep the tab open and wait — the probe prints its results on screen.</p>
-    <a class="btn" href="launch.html?log=1&afterglow=probe&jitshm=1">Start p14 probe (with log)</a>
+    <a class="btn" href="launch.html?log=1&afterglow=probe&jitshm=1">Start p15 probe (with log)</a>
     <a class="btn alt" href="launch.html?afterglow=probe">Start without log</a>
+  </div>
+
+  <div class="card">
+    <h2>🧪 What changed in p15</h2>
+    <p style="margin:0 0 8px;color:var(--dim);font-size:13px">p14 fired every <code>/dev/dce</code> ioctl with a <b>zeroed</b> buffer, so the one branch that reads the buffer (<code>0xc0588212</code>) rejected every call at its <code>id &amp; 0xf0</code> test. p15 sends a <b>shaped</b> buffer and drives the full create → query → destroy → destroy → re-create lifecycle on a single id.</p>
+<pre>buf[0x00] u32 mode   0=create 1=destroy 2=query
+buf[0x04] u32 id     1..0xff, multiple of 0x10
+buf[0x08] u64 out    handle written by create
+buf[0x10] u64 out    second handle</pre>
+    <p style="margin:8px 0 0;color:var(--dim);font-size:13px">The handler is <b>ungated</b> (no credential check) and manages a per-thread list of 0x630-byte objects keyed by the id you choose.</p>
   </div>
 
   <div class="card">
     <h2>📋 What we need back</h2>
     <p style="margin:0 0 8px;color:var(--dim);font-size:13px">When it finishes, screenshot the whole on-screen log — or use the local server to capture text. The decisive lines are:</p>
-<pre>probe dioctl dce O_RDWR fd=.. cmds=17
-probe dioctl ctrl0=.. knote=.. c3eb0a=.. ... g_2f20=..</pre>
+<pre>probe dioctl ctrl0=.. knote=.. c3eb0a=.. ... g_2f20=..
+probe dcectx q0=.. d0=.. bi=.. bm=.. new=.. out=..
+              dup=.. q1=.. d1=.. d2=.. r1=.. d3=.. created=..</pre>
   </div>
 
   <div class="card">
     <h2>👀 How to read it</h2>
     <ul>
-      <li><span class="ok">knote=0x0</span> (or non-EINVAL) → ioctl registered a knote. Big lead.</li>
-      <li><span class="warn">ctrl0=e22</span> → baseline sane; other results matter.</li>
-      <li><span class="bad">all e1/e13/e16/e22</span> → ioctl surface is dead too; we move on.</li>
-      <li><span class="bad">console panic</span> → that is a result: tell us which command was last.</li>
+      <li><span class="warn">q0=e22 d0=e22</span> → baseline sane: handler read our buffer, list empty.</li>
+      <li><span class="ok">new=0x0 created=y</span> → the ungated create ran. <b>out=</b> may be a kernel pointer leak.</li>
+      <li><span class="ok">dup=e16</span> → second create on a live id returns EBUSY (id is tracked).</li>
+      <li><span class="ok">d1=0x0 then d2=e22</span> → one clean free, no double free.</li>
+      <li><span class="bad">d2=0x0</span> → <b>double free</b> — that is the primitive. Tell us immediately.</li>
+      <li><span class="bad">hang/panic after the create line</span> → the handler is unsafe at that step; the last field names it.</li>
     </ul>
   </div>
 
@@ -63,7 +76,7 @@ probe dioctl ctrl0=.. knote=.. c3eb0a=.. ... g_2f20=..</pre>
     <a class="btn alt" href="https://github.com/idntusemodz/14.04-Webkit-Testing">Repository</a>
   </div>
 
-  <p class="byline">afterglow · p14 (v32) · by well0nez/m0zz</p>
+  <p class="byline">afterglow · p15 (v33) · by well0nez/m0zz</p>
 </div>
 </body>
 </html>
