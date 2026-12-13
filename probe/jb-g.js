@@ -2,7 +2,7 @@ import { establishPrimitive } from "./core.js?v=1403";
 import { installWindowP, pairStatus } from "./mem.js?v=1402";
 import { int64 } from "./int64.js?v=1402";
 import { offsetsFor, PS4 } from "./ps4_offsets.js?v=1404p1";
-import * as afterglowModule from "./afterglow-g.js?v=1404p33";
+import * as afterglowModule from "./afterglow-g.js?v=1404p34";
 
 const outEl = document.getElementById("out");
 const stateEl = document.getElementById("state");

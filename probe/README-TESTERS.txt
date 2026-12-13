@@ -575,3 +575,58 @@ WHAT TO SEND BACK
 
   and that is also worth sending: it means a stub or an argument shape is
   wrong, not that the kernel misbehaved.
+
+===============================================================================
+UPDATE (p34): the exact reachable-stub census, as its own zero-risk case.
+
+WHY THIS EXISTS
+
+The static audit of the kernel handlers is exhausted and clean. The last open
+question is not "is handler X safe" -- it is "which handlers can the browser
+reach at all". libkernel_web.sprx on disk is truncated, so its real stub list
+cannot be read offline; it has to be measured from inside the browser, where
+the WebKit RCE already gives us a read of libkernel's own text.
+
+We know the FULL libkernel.sprx table offline: 302 stubs, 298 distinct numbers
+in 1..677, packed into text 0x479..0x2ba0. The browser can only expose a
+subset of that. The census reads the loaded module and prints exactly which
+numbers are present, then subtracts the offline table to name what is absent.
+
+A DEFECT p32/p33 HAD, NOW FIXED
+
+Four of the 298 stubs are NOT on a 16-byte boundary (numbers 1 @0x49a,
+59 @0x59d, 251 @0x479, 421 @0x5c4). The old 16-byte-step scan silently missed
+all four. This census steps one byte, so nothing is lost. The whole table is
+16 KB, so a one-byte sweep is 16K reads -- still trivial.
+
+HOW TO RUN IT
+
+    http://<PC-IP>:8000/launch.html?log=1&afterglow=fuzz&case=stubs
+
+It calls nothing and writes nothing -- it only reads this process's own code,
+so it is safe to repeat.
+
+The result arrives as one "[kp] fuzz  result {...}" line (wrapped with ">> "
+continuations). Fields:
+
+    count        distinct stub numbers present in this libkernel_web
+    hits         raw matches (duplicates included)
+    min, max     lowest and highest number present
+    unaligned    matches not on a 16-byte boundary
+    ranges       the numbers, run-length compressed (e.g. "1-7,10,12,15,...")
+    sony         just the 500..700 ones -- the surface we audit
+    full         true when the sweep covered the whole table
+    missing      (only when full) offline numbers this browser does NOT have
+    extra        numbers present here but absent from the offline table --
+                 if this is ever non-empty it is NEW surface never audited
+
+If a full sweep is too heavy for one page load, slice it:
+
+    ...&case=stubs&from=0&limit=0x1000&step=1
+    ...&case=stubs&from=0x1000&limit=0x1000&step=1
+
+WHAT TO SEND BACK
+
+The "fuzz result" line, verbatim. "missing" is the decisive part: it is the
+list of syscalls the browser cannot reach, which lets us drop them from the
+audit and focus only on what it can.

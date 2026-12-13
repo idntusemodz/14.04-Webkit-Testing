@@ -2652,6 +2652,35 @@ const SONY_NAMES = {
   653: "blockpool_open", 654: "blockpool_map", 655: "blockpool_unmap",
 };
 
+/* The full stub table measured offline from ps4_sprx\libkernel.sprx (the
+   complete decrypted module, 302 hits / 298 distinct numbers). This is the
+   superset: libkernel_web can only expose a subset of it. Comparing the
+   runtime census against this list is what turns "here are some numbers" into
+   "these are the stubs the browser does NOT have" -- which is the exact
+   complement of the surface we must audit.
+
+   Measured 2026-12-13: 298 numbers, stub bytes at file 0x4479..0x6ba0, i.e.
+   text vaddr 0x479..0x2ba0, and FOUR of them are not on a 16-byte boundary
+   (1 @0x49a, 59 @0x59d, 251 @0x479, 421 @0x5c4). A 16-byte-step scan misses
+   exactly those four, which is why the census below steps one byte. */
+const SUPERSET = [
+  1,2,3,4,5,6,7,10,12,15,20,23,24,25,27,28,29,30,31,32,33,34,35,36,37,39,41,
+  42,43,44,47,49,50,53,54,55,56,59,65,73,74,75,78,79,80,83,86,89,90,92,93,95,
+  96,97,98,99,100,101,102,104,105,106,113,114,116,117,118,120,121,122,124,125,
+  126,127,128,131,133,134,135,136,137,138,140,141,147,165,182,183,188,189,190,
+  191,192,194,195,196,202,203,204,206,209,232,233,234,235,236,237,238,239,240,
+  251,253,272,289,290,310,315,324,325,327,328,329,330,331,332,333,334,340,341,
+  343,345,346,362,363,379,392,393,397,400,401,402,403,404,405,406,407,408,416,
+  417,421,422,423,429,430,431,432,433,434,435,441,442,443,444,454,455,456,464,
+  466,475,476,477,478,479,480,481,482,483,486,487,488,499,522,532,533,534,535,
+  536,538,539,540,541,542,543,544,545,546,547,548,549,550,551,552,553,554,555,
+  556,557,558,559,560,563,564,565,566,567,572,585,586,587,588,591,592,593,594,
+  595,596,598,599,600,601,602,603,604,605,606,607,608,610,611,612,613,615,616,
+  617,618,619,620,622,623,624,625,626,627,628,629,630,632,633,634,635,636,637,
+  638,639,640,641,642,643,646,647,648,649,652,653,654,655,656,657,658,659,660,
+  661,662,663,664,665,666,667,668,669,670,671,672,673,674,675,676,677
+];
+
 function scanSonyStubs() {
   if (STATE.sonyStubs) return STATE.sonyStubs;
   const c = host();
@@ -2765,6 +2794,15 @@ function probeCensus() {
   const miss = need.filter(function (n) { return cen.found[n] === undefined; });
   say("probe census   S " + (need.length - miss.length) + "/" + need.length + " present"
       + (miss.length ? " missing " + miss.join(",") : ""));
+  /* The decisive comparison against the full offline table (see SUPERSET).
+     "absent" is every syscall this libkernel_web cannot reach; "extra" would
+     be surface the offline table never had. Only meaningful on a full window. */
+  if (cen.hi >= 0x2c00) {
+    const gone = SUPERSET.filter(function (n) { return cen.found[n] === undefined; });
+    say("probe census   absent " + (gone.length ? gone.join(",") : "none"));
+    const extra = nums.filter(function (n) { return SUPERSET.indexOf(n) < 0; });
+    if (extra.length) say("probe census   extra " + extra.join(","));
+  }
 }
 
 function probeSyscalls() {
@@ -4631,25 +4669,31 @@ export function runFuzz(ctx) {
      the browser process for the life of that process (promotion is off), so
      after a dozen runs the browser is short of memory and a long scan is the
      thing that finally fails. &from= and &limit= are byte offsets into
-     libkernel, so the sweep can be done in pieces on a tired browser, and
-     progress is printed every 0x40000 bytes so a scan that dies still says
-     where it got to. */
+     libkernel, so the sweep can be done in pieces on a tired browser. The
+     default window is the whole table (0..0x4000), one byte at a time. */
   const stubsCase = function () {
     const c = host();
     const res = {};
     const base = c.libkernelBase;
     if (!base) { res.noBase = 1; return res; }
     const from = pnum("from", 0) >>> 0;
-    const limit = pnum("limit", 0x200000) >>> 0;
+    /* One byte by default: four of the 298 superset stubs are not 16-aligned,
+       so a 16-step scan silently loses them. The whole table sits in text
+       0x479..0x2ba0, so the default window (0..0x4000) covers all of it for
+       16K reads -- cheap even on a tired browser. &from=/&limit=/&step= still
+       slice it when a full sweep is too much for one page load. */
+    const step = Math.max(1, pnum("step", 1) | 0);
+    const limit = pnum("limit", 0x4000) >>> 0;
     const end = from + limit;
     const found = {};
-    let hits = 0;
+    let hits = 0, unaligned = 0;
     let mark = from;
-    for (let o = from; o < end; o += 16) {
+    for (let o = from; o < end; o += step) {
       const q = c.p.read8(base.add32(o));
       if ((q.low & 0x00ffffff) === 0xc0c748 && (q.hi >>> 24) === 0x49) {
         const n = ((q.low >>> 24) | ((q.hi & 0x00ffffff) << 8)) >>> 0;
         hits++;
+        if (o % 16) unaligned++;
         if (!found[n]) found[n] = base.add32(o);
       }
       if (o - mark >= 0x40000) {
@@ -4663,10 +4707,12 @@ export function runFuzz(ctx) {
     nums.sort(function (a, b) { return a - b; });
     res.from = from;
     res.limit = limit;
+    res.step = step;
     res.hits = hits;
     res.count = nums.length;
     res.min = nums.length ? nums[0] : -1;
     res.max = nums.length ? nums[nums.length - 1] : -1;
+    res.unaligned = unaligned;
 
     /* Compact ranges, so 680 possible numbers fit on a television screen. */
     const parts = [];
@@ -4684,6 +4730,24 @@ export function runFuzz(ctx) {
     for (let k = 0; k < nums.length; k++) if (nums[k] >= 500) sony.push(nums[k]);
     res.sony = sony.join(",");
     res.sonyCount = sony.length;
+
+    /* The decisive comparison. "missing" is the superset minus what is loaded
+       -- those syscalls the browser simply cannot reach. "extra" is a stub
+       that is loaded but absent from the offline table, which would mean new
+       surface the static audit never saw. Only meaningful on a full sweep. */
+    const have = {};
+    for (let k = 0; k < nums.length; k++) have[nums[k]] = 1;
+    const miss = [], extra = [];
+    for (let k = 0; k < SUPERSET.length; k++) if (!have[SUPERSET[k]]) miss.push(SUPERSET[k]);
+    for (let k = 0; k < nums.length; k++) if (SUPERSET.indexOf(nums[k]) < 0) extra.push(nums[k]);
+    const full = (from === 0 && end >= 0x2c00);
+    res.full = full;
+    if (full) {
+      res.missing = miss.join(",");
+      res.missingCount = miss.length;
+    }
+    res.extra = extra.join(",");
+    res.extraCount = extra.length;
 
     /* Cache the addresses so a later case in the same page load gets them free. */
     for (let k = 0; k < nums.length; k++) {
