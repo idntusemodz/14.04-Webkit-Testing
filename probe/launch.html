@@ -4,6 +4,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width,initial-scale=1" />
     <title>afterglow</title>
+    <script>if("serviceWorker"in navigator){navigator.serviceWorker.register("sw.js").catch(function(){})}</script>
     <style>
       :root {
         --bg: #0b0d10;
@@ -174,8 +175,38 @@
       <div id="out"></div>
     </div>
     <p class="byline">by well0nez/m0zz</p>
+    <script>
+      /* The console's browser reopens the last address by itself, and the
+         landing page next door autostarts five seconds after it loads with
+         whatever was last remembered in localStorage. A probe or a fuzz run
+         writes nothing and must never end with a jailbroken console, so while
+         one of those is open the landing page's autostart is switched off.
+         It is one tap to turn back on when a real run is wanted. */
+      try {
+        if (/(^|[?&])afterglow=(fuzz|probe)(&|$)/.test(location.search)) {
+          var k = "afterglow.choice";
+          var v = null;
+          try { v = JSON.parse(localStorage.getItem(k) || "null"); } catch (e) {}
+          if (!v || v.autostart !== false) {
+            localStorage.setItem(k, JSON.stringify({
+              payload: (v && v.payload) || "phantomhen",
+              autostart: false,
+            }));
+          }
+        }
+      } catch (e) {}
+    </script>
     <script type="module">
-      import "./jb-g.js?v=1404p23";
+      /* The parked address a probe or a fuzz run leaves behind lands here, and
+         here it must be inert: no exploit, no countdown, nothing. Only a real
+         ?afterglow= run pulls in the chain. */
+      if (/(^|[?&])parked=1(&|$)/.test(location.search)) {
+        document.getElementById("msg").textContent = "probe finished - nothing to run";
+        document.getElementById("spin").style.display = "none";
+        document.getElementById("ramBox").style.display = "none";
+      } else {
+        import("./jb-g.js?v=1404p24");
+      }
     </script>
   </body>
 </html>

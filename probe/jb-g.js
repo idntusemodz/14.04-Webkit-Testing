@@ -2,7 +2,7 @@ import { establishPrimitive } from "./core.js?v=1403";
 import { installWindowP, pairStatus } from "./mem.js?v=1402";
 import { int64 } from "./int64.js?v=1402";
 import { offsetsFor, PS4 } from "./ps4_offsets.js?v=1404p1";
-import * as afterglowModule from "./afterglow-g.js?v=1404p23";
+import * as afterglowModule from "./afterglow-g.js?v=1404p24";
 
 const outEl = document.getElementById("out");
 const stateEl = document.getElementById("state");
@@ -1057,8 +1057,20 @@ let allDone = false,
       // well as at a root. The marker tells that page to hold its autostart;
       // without it the restored landing page would count down and run the
       // whole chain a second time on an already patched kernel.
+      //
+      // A probe or a fuzz case is different: it wrote nothing, so there is no
+      // patched kernel to protect -- but parking the address on the landing
+      // page is still the wrong move, because the console's browser reopens
+      // the last address on its own and that page autostarts after five
+      // seconds. That is a full 14.02 chain, which is exactly what a probe run
+      // must never cause. So those two park on this page instead, where the
+      // missing ?afterglow= stops jb-g.js at JB-END before any kernel code.
+      const mode = params.get("afterglow");
+      const parked = (mode === "probe" || mode === "fuzz")
+        ? "launch.html?parked=1"
+        : "index.html?afterglow=done";
       try {
-        history.replaceState(null, "", "index.html?afterglow=done");
+        history.replaceState(null, "", parked);
       } catch (e) {}
       // Stop here. Without this the host's own chain would still run
       // afterwards -- afterglow IS the kernel stage, not a prelude to one.
