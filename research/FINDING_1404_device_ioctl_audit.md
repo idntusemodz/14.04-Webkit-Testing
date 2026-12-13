@@ -305,6 +305,91 @@ its own `(start, length)` back through `0x80188008` — which recomputes exactly
 already there — and then re-queries to prove it is byte-identical. If no
 region is set the write is skipped rather than creating one. A true no-op.
 
+### Hardware result (p37 run, console 192.168.1.59)
+
+```
+probe dmemmap neg r3=e22 va0=e22 algn=e22 szal=e22
+probe dmemmap reg none none none
+probe dmemmap dmem0 r3=e22 va0=e22 algn=e22 szal=e22 wb=skip-unset chk=e22
+```
+
+* The four negatives all return **`e22` (EINVAL)**, exactly as the static
+  decode of `0x80188008`'s validation predicts. Decode confirmed on hardware.
+* `reg`/`chk` are **p37 artifacts**: p37 read the bounds with `0x80108014`,
+  which is a comparison boundary, not a command. p39 uses `0xc018800c`.
+* `wb=skip-unset` — no region was set, so `0x80188008` was **never fired**.
+  Nothing was written to the bounds register. Console unaffected.
+
+### Correction: the T1/T2 tables need NO sign extension
+
+I briefly assumed the two jump tables were indexed by sign-extended 64-bit
+commands and therefore unreachable. That is wrong — the range constants are
+exactly complementary to the command bases:
+
+```
+0xffffffff3fd77fff + 0xc0288001+i  ≡ i  (mod 2^64)   -> T1, table 0x7c2f5c
+0xffffffff3fe77ff4 + 0xc018800c+i  ≡ i  (mod 2^64)   -> T2, table 0x7c2f4c
+```
+
+so **ordinary zero-extended 32-bit commands index both tables**. The hardware
+confirms the ABI zero-extends: `0x80108002` matched a `mov eax, imm` compare
+(`q2=0x0`), which only happens for a zero-extended value. Resolved commands:
+
+| command | target | note |
+|---|---|---|
+| `0xc0288001` | `0x28487e` → `0x284e97` | region info query |
+| `0xc0288002..0x0f` | `0x284376` | EINVAL |
+| `0xc0288010` | `0x28446a` | gate4-gated |
+| `0xc0288011` | `0x284e97` | region info query |
+| `0xc0288012..0x1a` | `0x284376` | EINVAL |
+| `0xc028801b`, `0xc028801c` | `0x28446a` | gate4-gated |
+| `0xc018800c` | `0x2844f3` | bounds query |
+| `0xc018800d` | `0x284c59` | dmem op |
+| `0xc018800e` | `0x284a38` → `0x2794c0` | dmem op |
+| `0xc018800f` | `0x284aa5` → `0x2822a0` | dmem op |
+
+### Audit of the newly reachable handlers
+
+These were previously written off as unreachable, so they are audited here for
+the first time.
+
+* **`0x284e97`** (`0xc0288001` / `0xc0288011`) — region info query. Writes VA
+  bases such as `0x2600000000` and `0x262c00000` into `data[0]` / `data[8]`.
+  No `copyin`/`copyout`, no mapping, no free.
+* **`0x28446a`** (`0xc0288010`, `0xc028801b`, `0xc028801c`) — `gate4`
+  (`0x3b3270`, bit 62 of `cred+0x60`) gated.
+* **`0x284c59`** (`0xc018800d`) — `dmem_obj` + a fixed `0x43f`-byte `bzero`;
+  `data[0x10] <= 3`.
+* **`0x2794c0`** (360 insns, `0xc018800e`) — calls `bzero`,
+  `vm_entry_lookup`, `0x277130`, `0x2786d0`. **No `copyin`/`copyout`/`memcpy`.**
+* **`0x2822a0`** (385 insns, `0xc018800f`) — calls `malloc`, `dmem_obj`,
+  `vm_entry_lookup`, `0x277130`, `0x1405c0`. **No `copyin`/`copyout`/`memcpy`.**
+
+Every one operates on the caller's **own** dmem object, obtained via
+`dmem_obj(proc, dmem_table + dev*0x1e0, 0)`.
+
+### The bounds register has no validator
+
+A whole-kernel scan for the two globals (`0x23d45b0`, `0x23d45d0`) finds
+exactly **three** sites:
+
+```
+0x4d0bd0 / 0x4d0bd7   writer   (vt+0x30, 0x4d0ac0)
+0x4d74e2 / 0x4d74bf   reader   (vt+0x38, 0x4d7490)
+0x4cbd80              snapshot copier: [obj + r12 + 0x14b0 / 0x14c0]
+```
+
+The third is a copy-out loop (`r12 = 0,4,8,0xc`) that mirrors the table into an
+object. **No code validates a mapping against the bounds.** Writing them from
+the sandbox is therefore inert.
+
+### Verdict
+
+Device lane **closed**, now with the T1/T2 handlers actually audited rather
+than assumed unreachable. The complete reachable dmem surface is: four info
+queries, one fixed-size clear, two gate4-gated commands, one bounds register
+that nothing validates, and the self-scoped range/pager helpers.
+
 ## Method note
 
 `_dev_ioctl.py` / `_dev_ioctl_scan.py` enumerate the `cdevsw` table, extract
