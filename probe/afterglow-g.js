@@ -2630,53 +2630,71 @@ function probeDmemIoctl() {
 /* ------------------------------- /dev/dmem0 map-by-VA command (p36)
 
    p35 proved the dmem command dispatch is reachable from the sandbox
-   (bad=e22), even though dmem mmap is still refused with EPERM by gate3
+   (bad=e22) even though dmem mmap is still refused with EPERM by gate3
    (0x3b35c0). Every command audited since then is self-scoped to the
-   caller's own dmem object and takes no attacker-controlled length, so none
-   of them is a primitive. One command is left uncharacterised:
+   caller's own dmem object and takes no attacker-controlled length. One
+   command was left: 0x80188008, the only one that takes an address.
 
-     0x80188008   -> 0x284544   the only one that takes an address
+   It is now resolved statically, end to end:
 
-   Static decode of the handler:
+     0x284544  handler
+       offset = data[0]     qword, 16 KB aligned
+       size   = data[8]     qword, 16 KB aligned, >= 0
+       region = data[0x10]  dword, <= 2
+       require offset + size <= 0xfc00000000
+       require ((0xfffffff000000000 + offset) >> 0x22) <= 0x3a
+       call [[0x1a5a170] + 0x30](region + 1, offset, size)
 
-     offset = data[0]     qword, 16 KB aligned
-     size   = data[8]     qword, 16 KB aligned, >= 0
-     region = data[0x10]  dword, <= 2
-     require offset + size <= 0xfc00000000
-     require ((0xfffffff000000000 + offset) >> 0x22) <= 0x3a
-     call [[0x1a22170] + 0x30](region + 1, offset, size)
+   The second bound only passes for offset >= 0x1000000000, so `offset` is
+   a dmem *virtual* address inside the aperture [0x1000000000,
+   0xfc00000000). The vtable global holds 0xffffffffcc144220; slot +0x30 is
+   0xffffffffcab5f480, a tail jump to 0x4d0ac0:
 
-   That second bound is the interesting one. It only passes for
-   offset >= 0x1000000000, so `offset` is a *dmem virtual address* inside the
-   aperture [0x1000000000, 0xfc00000000) -- the four direct-map bases
-   0x2000000000 / 0x2500000000 / 0x2600000000 / 0x3000000000 all live there.
-   It is NOT a physical offset, so this is not an obvious physmap.
+     0x4d0ac0(idx, addr, len):
+       if (idx > 3) return EINVAL
+       start = addr >> 12
+       end   = ((addr + len) >> 12) - 1        (0 when len == 0)
+       lock
+       tableA[idx] = start ; tableB[idx] = end
+       unlock
+       return 0
 
-   The vtable global is BSS (zero in the static image), so the callee can
-   only be characterised at runtime. This probe therefore climbs a ladder:
+   and slot +0x38 (0xffffffffcab5f490) is the matching reader:
 
-     r3     region 3            -> EINVAL before the call (zero risk)
-     va0    offset 0            -> EINVAL before the call (zero risk)
-     algn   offset 0x1000       -> EINVAL before the call (zero risk)
-     szal   size 0x1000         -> EINVAL before the call (zero risk)
-     z0     size 0              -> vtable call, zero length
-     z4k    size 0x4000         -> vtable call, 16 KB
+     0x4d7490(idx, out_start, out_end):
+       out_start[0] = tableA[idx] << 12
+       out_end[0]   = (tableB[idx] - tableA[idx]) << 12 + 0x1000
 
-   The four negatives provably never reach the call, so if the console dies
-   on one of them the static decode is wrong, not the device. z0 exercises
-   the dispatch with no range; z4k is the real question. */
-const DMEM_MAP_CMD = 0x80188008;
-const DMEM_MAP = [
+   Both slots touch the same two globals (0x23d45b0 and 0x23d45d0), so this
+   is a per-region bounds register, nothing more: no mapping, no copy, no
+   page-table write, and idx is bounded to 1..3. The four helper calls in
+   the body are mutex lock/unlock pairs (lock cmpxchg on [obj+0x18]).
+
+   Verdict: no primitive. But the register is global and we can write it, so
+   the probe below is written to leave it exactly as it found it:
+
+     r3     region 3         -> EINVAL before the call
+     va0    offset 0         -> EINVAL before the call
+     algn   offset 0x1000    -> EINVAL before the call
+     szal   size 0x1000      -> EINVAL before the call
+     q0/q1/q2  read region 0..2 bounds via 0x80108014
+     wb     write region 0 back with the bounds just read
+
+   Writing (start, end - start) through 0x80188008 recomputes exactly
+   tableA = start>>12 and tableB = end>>12 - 1, i.e. the values already
+   there, so wb is a true no-op on the table. Then it re-reads region 0 to
+   prove the restore held. */
+const DMEM_REGION_CMD = 0x80108014;   /* query: region -> start, end */
+const DMEM_MAP_CMD = 0x80188008;      /* set:   region, offset, size */
+const DMEM_NEG = [
   [0x2000000000, 0x4000, 3, "r3"],
   [0x0,          0x4000, 0, "va0"],
   [0x1000,       0x4000, 0, "algn"],
   [0x2000000000, 0x1000, 0, "szal"],
-  [0x2000000000, 0x0,    0, "z0"],
-  [0x2000000000, 0x4000, 0, "z4k"],
 ];
 
-/* offset/size can exceed 32 bits, so split them into two dwords instead of
-   relying on the host write8 path. */
+/* offsets can exceed 32 bits, so split every qword into two dwords instead
+   of relying on the host write8 path. */
 function dmBuf(off, size, region) {
   const b = alloc(64);
   b.u8.fill(0);
@@ -2687,25 +2705,61 @@ function dmBuf(off, size, region) {
   b.dv.setUint32(0x10, region >>> 0, true);
   return b;
 }
+function dmGet64(b, off) {
+  return (b.dv.getUint32(off + 4, true) * 0x100000000) + b.dv.getUint32(off, true);
+}
 
 function probeDmemMapCmd() {
   const fd = sc(S.open, cstr("/dev/dmem0").at, 2).i32;
   if (fd < 0) { say("probe dmemmap dmem0 O_RDWR failed e" + host().errno()); return; }
   const parts = [];
-  for (let i = 0; i < DMEM_MAP.length; i++) {
-    const off = DMEM_MAP[i][0], size = DMEM_MAP[i][1];
-    const region = DMEM_MAP[i][2], name = DMEM_MAP[i][3];
+
+  /* 1. the four validation negatives -- none of these reaches the vtable */
+  for (let i = 0; i < DMEM_NEG.length; i++) {
+    const off = DMEM_NEG[i][0], size = DMEM_NEG[i][1];
+    const region = DMEM_NEG[i][2], name = DMEM_NEG[i][3];
     const buf = dmBuf(off, size, region);
     let rv;
     try { rv = sc(S.ioctl, fd, DMEM_MAP_CMD, buf.at).i32; }
     catch (e) { parts.push(name + "=threw"); continue; }
-    if (rv === -1) parts.push(name + "=e" + host().errno());
-    else parts.push(name + "=0x" + (rv >>> 0).toString(16));
-    /* log after every step so a freeze still names the last command tried */
-    say("probe dmemmap step " + name + " off=0x" + off.toString(16) +
-        " sz=0x" + size.toString(16) + " reg=" + region +
-        " -> " + parts[parts.length - 1]);
+    parts.push(rv === -1 ? (name + "=e" + host().errno()) : (name + "=0x" + (rv >>> 0).toString(16)));
   }
+  say("probe dmemmap neg " + parts.join(" "));
+
+  /* 2. read the current bounds of regions 0..2 so we can put region 0 back */
+  const bounds = [];
+  for (let r = 0; r < 3; r++) {
+    const b = dmBuf(0, 0, r);
+    let rv;
+    try { rv = sc(S.ioctl, fd, DMEM_REGION_CMD, b.at).i32; }
+    catch (e) { bounds.push(null); continue; }
+    if (rv === -1) { bounds.push(null); continue; }
+    bounds.push([dmGet64(b, 0), dmGet64(b, 8)]);
+  }
+  say("probe dmemmap reg " + bounds.map(function (x) {
+    return x ? ("0x" + x[0].toString(16) + "-0x" + x[1].toString(16)) : "none";
+  }).join(" "));
+
+  /* 3. write region 0 back with its own bounds: a true no-op on the table */
+  let wb = "skip";
+  if (bounds[0] && bounds[0][1] > bounds[0][0]) {
+    const s = bounds[0][0], e = bounds[0][1];
+    const buf = dmBuf(s, e - s, 0);
+    let rv;
+    try { rv = sc(S.ioctl, fd, DMEM_MAP_CMD, buf.at).i32; }
+    catch (e) { rv = -1; }
+    wb = (rv === -1) ? ("e" + host().errno()) : ("0x" + (rv >>> 0).toString(16));
+  }
+  parts.push("wb=" + wb);
+
+  /* 4. re-read region 0 to prove the restore held */
+  const chk = dmBuf(0, 0, 0);
+  let crv;
+  try { crv = sc(S.ioctl, fd, DMEM_REGION_CMD, chk.at).i32; }
+  catch (e) { crv = -1; }
+  if (crv === -1) parts.push("chk=e" + host().errno());
+  else parts.push("chk=0x" + dmGet64(chk, 0).toString(16) + "-0x" + dmGet64(chk, 8).toString(16));
+
   sc(S.close, fd);
   say("probe dmemmap dmem0 " + parts.join(" "));
   return parts;

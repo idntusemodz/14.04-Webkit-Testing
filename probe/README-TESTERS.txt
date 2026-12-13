@@ -1,4 +1,4 @@
-﻿afterglow 14.04 -- CAPABILITY PROBE p36 (testers)
+﻿afterglow 14.04 -- CAPABILITY PROBE p37 (testers)
 ================================================
 
 WHAT THIS DOES
@@ -773,3 +773,47 @@ Reading it:
                          names the check that stopped it.
   console freezes at z4k the slot is not a plain mapper. Power-cycle and send
                          the last "probe dmemmap step ..." line you saw.
+
+===============================================================================
+REVISION (p37): the 0x80188008 vtable is resolved -- it is bookkeeping, not a
+mapper. The p36 ladder is replaced by a query-then-restore test.
+
+WHAT WAS RESOLVED
+
+The vtable global holds 0xffffffffcc144220. Slot +0x30 is 0xffffffffcab5f480,
+a tail jump to 0x4d0ac0, which decodes in full as:
+
+    if (idx > 3) return EINVAL
+    start = addr >> 12
+    end   = ((addr + len) >> 12) - 1        (0 when len == 0)
+    lock
+    tableA[idx] = start ; tableB[idx] = end
+    unlock
+    return 0
+
+Slot +0x38 (0xffffffffcab5f490) is the matching reader, and both slots touch
+the SAME two globals (0x23d45b0 / 0x23d45d0). So 0x80188008 is a per-region
+bounds register: no mapping, no copy, no page-table write, idx bounded 1..3.
+The four helper calls in the body are mutex lock/unlock pairs.
+
+Verdict: no primitive. The device lane is closed.
+
+WHAT THE PROBE DOES NOW
+
+    r3 / va0 / algn / szal   four validation negatives, none reaches the vtable
+    reg                      read region 0..2 bounds via 0x80108014
+    wb                       write region 0 back with its own bounds
+    chk                      re-read region 0 to prove the restore held
+
+Writing (start, end - start) through 0x80188008 recomputes exactly the values
+already in the table, so wb is a genuine no-op. The probe leaves the dmem
+bounds register exactly as it found it. Nothing is mapped, nothing is freed.
+
+WHAT TO SEND BACK
+
+    probe dmemmap neg   r3=<x> va0=<x> algn=<x> szal=<x>
+    probe dmemmap reg   0x<start>-0x<end> 0x<...> 0x<...>
+    probe dmemmap dmem0 ... wb=<x> chk=0x<start>-0x<end>
+
+Expected: all four negatives e22; wb=0x0; chk identical to reg's first entry.
+That confirms the static decode. Anything else is worth reporting.
