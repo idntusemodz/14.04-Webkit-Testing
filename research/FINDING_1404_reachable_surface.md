@@ -1,158 +1,147 @@
-# PS4 14.04 — the complete reachable kernel surface (offline, definitive)
+# The reachable Sony surface, measured
 
-Date: 2026-12-12
-Kernel: `mkv_gen\_scratch\kernel_1404.bin` (identical to 14.02 except `apm_clone`)
-Derived from: full `ps4_sprx\libkernel.sprx` stub table + `PRIVMAP_1404.txt`
+Status: **census complete on hardware, 2026-12-13** (`?afterglow=fuzz&case=stubs`,
+p33). This is the first time the reachable set was *measured* instead of
+assumed.
 
-## Why this supersedes the p12 census as a *discovery*
+## 1. What the census found
 
-`libkernel_web.sprx` on disk is truncated (48,180 B of a 328,496 B text
-segment) and contains **zero real `syscall` instructions** in the part we hold
-— its two `0f 05` byte pairs are immediates inside `movabs` constants. So the
-live stub set cannot be read offline from *that* file.
+A full `0x200000`-byte sweep of `libkernel_web` found **296** distinct syscall
+stubs (`hits` 297, one duplicate number). Numbers run `1..677`.
 
-But `ps4_sprx\libkernel.sprx` is complete and its stub table is a compact block
-in text offsets `0x479..0x2ba0`: **302 hits, 298 distinct numbers**. Every
-syscall a WebKit process can issue is a subset of that set, because both modules
-are built from the same source tree and `libkernel_web` only *removes* exports.
-
-So the reachable surface is now a computed set, not a guess:
-
-| class | count |
+| bucket | count |
 |---|---|
-| distinct libkernel stubs | **298** |
-| standard FreeBSD stubs (< 500) | **181** |
-| Sony stubs (500..700) | **117** |
-| > 700 | 0 |
+| total stubs | 296 |
+| Sony-range stubs (`>= 500`) | 117 |
+| Sony stubs whose handler is `UNGATED` | **109** |
+| Sony stubs whose handler is `GATED[...]` | 7 |
+| Sony handlers that exist but have **no** stub | 34 |
+| stub number `522` (`pselect`) | not in the sysent map at all |
 
-Intersecting the 117 Sony stubs with the 127 UNGATED handlers in
-`PRIVMAP_1404.txt` gives **109 NONE-class handlers that are reachable**, and
-**18 that are unreachable and must be dropped**:
+So the honest reachable attack surface is **109 ungated syscalls**, not the
+"680 syscalls" the table suggests. The other 34 ungated handlers in the table
+are unreachable because no `libkernel_web` stub calls them.
 
-```
-unreachable (UNGATED but no stub):
- 561 suspend_process        562 resume_process        568 budget_create
- 569 budget_delete           570 budget_get             571 budget_set
- 573 mdbg_call               589 dynlib_dlopen          590 dynlib_dlclose
- 597 dynlib_prepare_dlclose  609 budget_getid           614 prepare_to_suspend_process
- 621 suspend_system           631 resume_internal_hdd    650 budget_get_ptype_of_budget
- 651 prepare_to_resume_process 678 get_aio_debug_submit_info 679 get_aio_debug_request_info
-```
+### The 7 gated-but-reachable
 
-Note `573 mdbg_call` has **no** stub — the earlier p11 interest in it was
-misdirected. The reachable mdbg entry is **601 `mdbg_service`**.
+`532 regmgr_call`, `559 set_vm_container`, `586 dmem_container`,
+`587 get_authinfo`, `602 randomized_path`, `603 rdup`, `658 fdatasync`.
 
-## Correction to `FINDING_1404_syscall_reach_gate.md`
+### The 34 ungated handlers with no stub (unreachable)
 
-That file said the stub set is "a hard, ring-0-enforced boundary". That is
-**too strong**. The real allow condition in `amd64_syscall` is:
+`530,531,537,561,562,568-571,573-584,589,590,597,609,614,621,631,644,645,650,651,678,679`
 
-```
-ca6884ca  cmp dword [rbp-0x88], 0x1a1     ; nr == sigreturn ?
-ca6884d4  jne  ca688505
-   ... sigreturn: extra check that tf_rip is inside the signal-trampoline
-       window  ([[proc+0x880]+0x50] signed size added to a base) ...
-ca688505  test rax, rax                   ; rax = proc->p_sceParam (proc+0x340)
-ca688508  jne  ca688520
-ca68850a  jmp  ca68852d                   ; no sce_param -> ALLOW
-ca688520  cmp dword [rax+0x104], 0
-ca688527  je   ca688710                   ; == 0 -> REJECT
-                                          ; != 0 -> fall through to ALLOW
-```
+Many of these are the `obs_*`/`budget_*`/`dynlib_*` numbers that simply are not
+exported to the web process.
 
-So everything hinges on **`sce_param->[0x104]`**:
+## 2. Two immediate closures
 
-* **`!= 0`** → the provenance check is *disabled* for this process and any
-  syscall number is reachable with a hand-written stub (this is what
-  `afterglow-g.js` `openRing0` relies on).
-* **`== 0`** → only real `libkernel_web` stubs are reachable, i.e. exactly the
-  table above.
-
-The reject path is not free to probe:
+Both were on the "juicy name" list and both are stubs:
 
 ```
-ca688710  call 0xffffffffcaa41eb0      ; returns proc->[0xb40]  (a user-writable dword!)
-ca688718  cmp  eax, 0x14fffff
-ca68871d  ja   0xffffffffca68872f
-ca68871f  cmp  dword [rbp-0x88], 0x154 ; nr == sigprocmask ?
-ca688729  je   0xffffffffca68853a     ; -> ALLOW
-ca68872f  ...  printf("Kernel: The application directly issues a syscall instruction (%...")
-ca688792  call 0xffffffffcaa3bb10      ; = (0xffffffffcaaa84e0() == 1)
-ca688799  je   0xffffffffca688801     ; == 0 -> PANIC (code 0xa002030a)
-ca688815  mov  r12d, 0xfffffffe        ; else return -2
+test_debug_rwmem   @ ca9f1e30   mov eax, 0x4e ; ret        -> ENOSYS
+thr_set_ucontext   @ ca6d5d90   mov eax, 0x4e ; ret        -> ENOSYS
 ```
 
-`0xffffffffcaaa84e0` tests bit 2 of `byte [0xffffffffcc8545d0 + 0x36]` (a
-global config word). On a retail unit that bit is normally clear, so a rejected
-raw-stub syscall **panics**. Do not ship that as a default probe.
+`0x4e` is 78. `thr_get_ucontext` (634) is real and copies `0x4c0` bytes out;
+its **set** counterpart is deleted. So ucontext is read-only from userland.
 
-`0xffffffffcaa41eb0` is literally `return *(u32 *)(proc + 0xb40)`, and
-`0xffffffffcaa41ec0` *writes* `proc+0xb40` from user memory at
-`[sce_param+0xc8]+0x10` — so `proc+0xb40` is user-influenced. It only gates the
-`sigprocmask` exemption, though, so it is not itself a bypass.
+`debug_init` (560) is real but trivial: it stores `arg0` into a global once and
+returns `0` (or `0x10` if a second caller passes a different value). No pointer
+is dereferenced.
 
-## Is the gate even the bottleneck? No.
+## 3. The capability model, pinned
 
-`openRing0` requires `sysent[11]` to already be patched to `jmp [rsi]`. That
-patch is written by the *kernel exploit's* stage-1. Without a kernel write
-primitive there is no `sysent[11]` patch, hence no `openRing0`, hence the gate
-question is downstream of the real problem. And once a kernel write primitive
-exists, `[sce_param+0x104]` can simply be set to 1 — the gate stops mattering.
+Every handler that looked "credential gated" in the scoping pass calls one of a
+family of tiny predicates at `0xffffffffcaa3b270 .. caa3b820`. They are one to
+four instructions and they all read the same credential object:
 
-**Conclusion: the bottleneck is a kernel memory-corruption bug reachable from
-the WebKit process. The gate and the census only bound which handlers that bug
-may live in.**
+| predicate | test |
+|---|---|
+| `caa3b270` | `(cred+0x60 >> 0x3e) & 1` |
+| `caa3b290` | `(cred+0x60 >> 0x3d) & 1` |
+| `caa3b2b0` | `(cred+0x60 >> 0x3c) & 1` |
+| `caa3b430` | `cred+0x58 == 0x3800000000000007` (exact) |
+| `caa3b450` | `cred+0x58 == 0x380000000000000f` |
+| `caa3b470` | `cred+0x58 == 0x3800000000000010` |
+| `caa3b5c0` | `cred+0x58 - 0x3800000000000004 in {0,13,14}` |
+| `caa3b6d0/6f0/710/730` | `(cred+0x6f & 0x20/0x40)` **and** `(cred+0x82 & 0x80/0x40)` |
+| `caa3b750/7b0` | bit `0x3e`/`0x3d` of `cred+0x68`, plus `cred+0x5f == 0x31` |
 
-## The reachable surface, ranked by attack surface
+`cred+0x58` is a **capability word** compared against exact magic constants.
+Those constants encode a *specific process type's* full capability set; a
+browser process does not have them. That is why `mmap_dmem`, `physhm_open`,
+`process_terminate`, `reserve_2mb_page`, `jitshm_create` and the `dynlib_load`
+path all refuse.
 
-Instruction counts are from `PRIVMAP_1404.txt`.
+**29 of the 109 ungated handlers call at least one of these predicates.**
 
-| nr | name | insns | why it is interesting |
+## 4. Never touched by any case (52 of 109)
+
+The fuzzer names 57 of the 109. These 52 have never had a single call:
+
+| n | name | n | name |
 |---|---|---|---|
-| **601** | **mdbg_service** | **5632** | 32-command jump table (`cmd = args[0]`, `cmd <= 0x20`), **no entry gate before the dispatch**, many `copyin`/`copyout`/`malloc`/`free`. Biggest surface in the kernel. |
-| 663 | aio_multi_wait | 2546 | AIO completion array walk |
-| 625 | opmc_set_hw | 2368 | performance-counter HW programming |
-| 665 | aio_get_data | 2105 | copies AIO results out |
-| 666 | aio_multi_cancel | 2073 | AIO cancellation |
-| 667 | get_bio_usage_all | 1311 | variable-length copyout |
-| 627 | get_cpu_usage_all | 1260 | per-thread array |
-| **548** | **batch_map** | **1245** | maps an array of regions; count at `args+0x18` |
-| 652 | process_terminate | 1184 | |
-| 572 | virtual_query | 1010 | VM-map walker, possible infoleak |
-| 629 | physhm_open | 1009 | physical shared memory |
-| 641 | get_cpu_usage_proc | 983 | |
-| 615 | get_resident_fmem_count | 939 | |
-| 642 | get_map_statistics | 938 | VM-map walker |
-| 618 | get_paging_stats_of_all_objects | 924 | |
-| 611 | get_paging_stats_of_all_threads | 834 | |
-| 639 | localtime_to_utc | 824 | time conversion, struct in/out |
+| 533 | jitshm_create | 611 | get_paging_stats_of_all_threads |
+| 534 | jitshm_alias | 612 | get_proc_type_info |
+| 535 | dl_get_list | 613 | get_resident_count |
+| 536 | dl_get_info | 615 | get_resident_fmem_count |
+| 563-567 | opmc_* | 617 | set_gpo |
+| 591 | dynlib_dlsym | 618 | get_paging_stats_of_all_objects |
+| 592 | dynlib_get_list | 619 | test_debug_rwmem (stub) |
+| 593 | dynlib_get_info | 623 | get_gpo |
+| 594 | dynlib_load_prx | 625 | opmc_set_hw |
+| 595 | dynlib_unload_prx | 626 | opmc_get_hw |
+| 596 | dynlib_do_copy_relocations | 627 | get_cpu_usage_all |
+| 598 | dynlib_get_proc_param | 628 | mmap_dmem |
+| 599 | dynlib_process_needed_and_relocate | 629 | physhm_open |
+| 600 | sandbox_path | 635 | thr_set_ucontext (stub) |
+| 601 | mdbg_service | 636 | set_timezone_info |
+| 604 | dl_get_metadata | 641 | get_cpu_usage_proc |
+| 605 | workaround8849 | 642 | get_map_statistics |
+| 606 | is_development_mode | 646 | get_kernel_mem_statistics |
+| 607 | get_self_auth_info | 647 | get_sdk_compiled_version |
+| 608 | dynlib_get_info_ex | 648 | app_state_change |
+| 610 | budget_get_ptype | 649 | dynlib_get_obj_member |
+| 652 | process_terminate | 656 | dynlib_get_info_for_libdbg |
+| 659 | dynlib_get_list2 | 660 | dynlib_get_info2 |
+| 671 | get_page_table_stats | 672 | dynlib_get_list_for_libdbg |
+| 675 | reserve_2mb_page | | |
 
-## Handlers checked this session and found safe / dead
+Of these, 31 call a capability predicate (so they are structurally refused) and
+**21 do not call one directly**: the `dynlib_*` getters/unload/copy_relocations
+group, `opmc_*`, `dl_*`, `is_development_mode`, `get_self_auth_info`,
+`set_gpo`/`get_gpo`, `set_timezone_info`, `get_sdk_compiled_version`,
+`get_*_statistics`.
 
-| nr | name | verdict |
-|---|---|---|
-| 619 | test_debug_rwmem | **dead** — `mov eax,0x4e; ret` (EOPNOTSUPP) |
-| 643 | set_chicken_switches | only `or dword [proc+0xb44], <user dword>` — set-only, cannot clear (confirms the earlier "dead" finding) |
-| 560 | debug_init | one-shot global set; returns EBUSY if already set |
-| 669 | aio_submit_cmd | correct: `count ∈ 1..128`, buffer `count*0x28`, `copyin` exactly `count*0x28` |
-| 634 | thr_get_ucontext | looks up lwpid **within own proc only**, copyout own registers |
-| 635 | thr_set_ucontext | `mov eax,0x4e; ret` (EOPNOTSUPP) |
-| 417 | sigreturn | hardened: `mc_len < 4`, flags masked with `0xFFDAB22A`, `mc_flags`/`fpformat` validated |
-| 548 | batch_map | flags validated with mask `0xe0bffb6f`, count `>= 0`, `count<<5` cannot wrap 64-bit, `copyin` faults before any allocation |
-| — | `/dev/rng` ioctl | two ioctls, fixed 0x14-byte copyout only |
-| — | `/dev/dipsw` ioctl | scalar |
+That 21 is the only place left where a user-controlled pointer reaches kernel
+code without an obvious credential check.
 
-## What is actually left
+## 5. Caveat
 
-1. **601 `mdbg_service`** — the one large, ungated, reachable RPC. Read all 32
-   command handlers; look for a `copyin` whose length comes from user data
-   without a matching allocation, or an array index taken from user data.
-2. **663/665/666 `aio_multi_*`** — AIO in this kernel is a Sony reimplementation
-   (`kern_aio.c`), not the FreeBSD one; the completion arrays are the risk.
-3. **572/642/674 VM-map walkers** — even if they are only infoleaks, a kernel
-   pointer leak plus any write would be enough.
-4. **181 standard FreeBSD stubs** — this is the *same* bug class as afterglow's
-   own (a cdev/kqueue lifetime bug), and it is now a bounded list rather than a
-   guess. `kqueueex` (141), `mtypeprotect` (379), `netcontrol` (99), `socketex`
-   (113), `procfil`-adjacent `sysarch` (165), `revoke` (56) and `sendfile`
-   (393) are the Sony-specific ones in that list.
+The "calls a capability predicate" test is a **direct-call scan**. It will miss
+an inlined check, a check behind an indirect call, or a check in a callee of a
+callee. It is a ranking tool, not a proof. Several PRIVMAP entries in the
+`ca9f1xxx` neighbourhood also decode mid-function, so the table's `size` field
+is not reliable for every row; the census numbers themselves are reliable.
+
+## 6. What this changes
+
+- The reachable set is now known exactly: **109 ungated + 7 gated**.
+- 2 of the most promising names are dead stubs.
+- The credential gate is a concrete, named predicate family, not a vague
+  "sandbox check". Every gated handler can be classified by which predicate it
+  calls.
+- The remaining honest hunting ground is the 21 never-touched handlers with no
+  direct capability predicate — almost all of them **getters**, plus
+  `dynlib_unload_prx` and `dynlib_do_copy_relocations`.
+
+## 7. Next
+
+Offline, in order:
+
+1. Disassemble the 21 and record, per handler: argument shape, whether it
+   writes to a user pointer, and whether the pointer is validated.
+2. Rank by "writes kernel-controlled data through a user-supplied address" —
+   the only shape that yields a leak or a write primitive.
+3. Only then write a probe case, and only for the handlers that survive (2).

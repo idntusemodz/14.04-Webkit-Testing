@@ -86,6 +86,24 @@ and progress prints every `0x40000` bytes:
 ?afterglow=fuzz&case=stubs&from=0x80000&limit=0x80000   second slice
 ```
 
+### Result (p33, hardware)
+
+```
+hits=297  count=296  min=1  max=677  sonyCount=117
+ranges=1-7,10,12,15,20,23-25,27-37,39,41-44,47,49-50,53-56,59,65,
+       73-75,78-80,83,86,89-90,92-93,95-102,104-106,113-114,116-118,
+       120-122,124-128,131,133-138,140-141,147,165,182-183,188-192,
+       194-196,202-204,206,209,232-240,253,272,289-290,310,315,
+       324-325,327-334,340-341,343,345-346,362-363,379,392-393,397,
+       400-408,416-417,422-423,429-435,441-444,454-456,464,466,
+       475-483,486-488,499,522,532-536,538-560,563-567,572,585-588,
+       591-596,598-608,610-613,615-620,622-630,632-643,646-649,652-677
+```
+
+Interpretation in `FINDING_1404_reachable_surface.md`: 109 of the 117 Sony
+stubs land on `UNGATED` handlers, 7 on `GATED`, and 34 ungated handlers have
+no stub at all.
+
 The lifecycle cases are the point. Sony's id-table objects (evf, osem,
 namedobj, blockpool) are the only ungated surface with create/delete pairs,
 and a double delete or use-after-close there is precisely the bug class the
