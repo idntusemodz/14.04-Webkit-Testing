@@ -2,7 +2,7 @@ import { establishPrimitive } from "./core.js?v=1403";
 import { installWindowP, pairStatus } from "./mem.js?v=1402";
 import { int64 } from "./int64.js?v=1402";
 import { offsetsFor, PS4 } from "./ps4_offsets.js?v=1404p1";
-import * as afterglowModule from "./afterglow-g.js?v=1404p16";
+import * as afterglowModule from "./afterglow-g.js?v=1404p17";
 
 const outEl = document.getElementById("out");
 const stateEl = document.getElementById("state");
@@ -1028,6 +1028,15 @@ let allDone = false,
         if (params.get("afterglow") === "probe") {
           ag.probeAfterglow(agCtx);
           agOk = true;
+        } else if (params.get("afterglow") === "fuzz") {
+          /* One fuzz case per load. It patches nothing and closes every
+             descriptor it opens, so it is safe to run again. A case that
+             wedges the kernel is the finding: the [kp] result line never
+             reaches the host. */
+          const fz = ag.runFuzz(agCtx);
+          agOk = !!(fz && fz.ok);
+          mark("AG-FUZZ", "step=" + ((fz && fz.step) || 0)
+            + " case=" + ((fz && fz.case) || "?") + " ok=" + agOk);
         } else {
           agOk = await ag.runAfterglow(agCtx);
           if (!agOk) mark("AG-RESULT", "afterglow returned false");

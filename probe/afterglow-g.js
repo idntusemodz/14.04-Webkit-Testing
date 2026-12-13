@@ -3979,6 +3979,403 @@ async function attempt(ctx, opts) {
   return iface;
 }
 
+/* ------------------------------------- panic-oracle fuzzer (p17)
+
+   One case per page load, chosen from the URL. Nothing here writes a kernel
+   byte or patches anything, and every descriptor a case opens is closed
+   again, so a case is safe to run twice. The oracle is a freeze: the console
+   stops answering and the host never receives the one [kp] result line every
+   case emits on its way out. A boot that merely got an error still answers,
+   so "no result" means the case itself wedged the kernel.
+
+     ?afterglow=fuzz&step=N            run case N of FUZZ_CASES
+     ?afterglow=fuzz&case=NAME         run a case by name
+     ?afterglow=fuzz&case=list         print the table and stop
+     ?afterglow=fuzz&step=N&gap=..&early=..&busy=..&cmd=..   AIO knobs
+     ?afterglow=fuzz&case=mutate&nr=N&narg=N&seed=N          raw mutator
+
+   The lifecycle cases are the point: Sony's id-table objects (evf, osem,
+   namedobj, blockpool) are the only ungated surface with create/delete
+   pairs, and a double delete or a use-after-close there is exactly the
+   class of bug the 14.04 port needs. Every case destroys what it creates. */
+
+const FZAIO = { submit: 669, del: 662, poll: 664, wait: 663, cancel: 666, pair: 135 };
+
+const FZNR = {
+  evf_create: 538, evf_delete: 539, evf_open: 540, evf_close: 541,
+  evf_wait: 542, evf_trywait: 543, evf_set: 544, evf_clear: 545,
+  evf_cancel: 546, qmemprot: 547, batch_map: 548, osem_create: 549,
+  osem_delete: 550, osem_open: 551, osem_close: 552, osem_wait: 553,
+  osem_trywait: 554, osem_post: 555, osem_cancel: 556,
+  namedobj_create: 557, namedobj_delete: 558, debug_init: 560,
+  virtual_query: 572, is_in_sandbox: 585, mname: 588,
+  thr_get_name: 616, free_stack: 620, ipmimgr_call: 622, vmtstamp: 624,
+  physhm_unlink: 630, thr_suspend_ucontext: 632, thr_resume_ucontext: 633,
+  thr_get_ucontext: 634, thr_set_ucontext: 635, set_phys_fmem_limit: 637,
+  utc_to_localtime: 638, localtime_to_utc: 639, set_uevt: 640,
+  set_chicken_switches: 643, blockpool_open: 653, blockpool_map: 654,
+  blockpool_unmap: 655, blockpool_batch: 657, blockpool_move: 673,
+  virtual_query_all: 674, cpumode_yield: 676, get_phys_page_size: 677,
+  pdgetpid: 520, pselect: 522, rctl_remove_rule: 529,
+};
+
+/* numbers the generic mutator may touch: the ungated Sony handlers plus the
+   AIO family. Anything else is reachable only by naming it with &nr=. */
+const FZ_UNGATED = [
+  520, 522, 529, 538, 539, 540, 541, 542, 543, 544, 545, 546, 547, 548,
+  549, 550, 551, 552, 553, 554, 555, 556, 557, 558, 560, 572, 585, 588,
+  616, 620, 622, 624, 630, 632, 633, 634, 635, 637, 638, 639, 640, 643,
+  653, 654, 655, 657, 661, 662, 663, 664, 665, 666, 668, 669, 670, 673,
+  674, 676, 677,
+];
+
+/* Resolve libkernel stubs for an arbitrary number list. seedStubs() only
+   looks for the handful in S, and scanSonyStubs() only keeps 500..700, so a
+   number like socketpair (135) needs its own pass. Same 16-byte stub shape. */
+function fuzzResolve(nums) {
+  const c = host();
+  const base = c.libkernelBase;
+  const missing = [];
+  const set = {};
+  for (let i = 0; i < nums.length; i++) {
+    const n = nums[i];
+    if (STATE.stubs[n] || (c.stubAddr && c.stubAddr.has(n))) continue;
+    set[n] = 1;
+    missing.push(n);
+  }
+  if (missing.length && base) {
+    const limit = (c.off && c.off.k_scan_stage1) || 0x200000;
+    for (let o = 0; o < limit; o += 16) {
+      const q = c.p.read8(base.add32(o));
+      if ((q.low & 0x00ffffff) !== 0xc0c748 || (q.hi >>> 24) !== 0x49) continue;
+      const n = ((q.low >>> 24) | ((q.hi & 0x00ffffff) << 8)) >>> 0;
+      if (set[n] !== 1) continue;
+      STATE.stubs[n] = base.add32(o);
+      delete set[n];
+    }
+  }
+  const miss = [];
+  for (let i = 0; i < nums.length; i++) {
+    const n = nums[i];
+    if (!STATE.stubs[n] && !(c.stubAddr && c.stubAddr.has(n))) miss.push(n);
+  }
+  return miss;
+}
+
+export function runFuzz(ctx) {
+  STATE.ctx = ctx;
+  const P = ctx.params;
+  const A = function (line) { say("[kp] " + line); };
+  const pget = function (k, d) {
+    const s = P && P.get(k);
+    return s === null || s === "" ? d : s;
+  };
+  const pnum = function (k, d) { return parseInt(pget(k, String(d)), 10) | 0; };
+
+  const out = { ok: false, step: pnum("step", 0), case: pget("case", "") };
+
+  const mk = {
+    i32: function (b, o, x) { b.dv.setInt32(o, x | 0, true); },
+    u32: function (b, o, x) { b.dv.setUint32(o, x >>> 0, true); },
+    ptr: function (b, o, a) {
+      b.dv.setUint32(o, a.low >>> 0, true);
+      b.dv.setUint32(o + 4, a.hi >>> 0, true);
+    },
+    g32: function (b, o) { return b.dv.getUint32(o, true); },
+    gi32: function (b, o) { return b.dv.getInt32(o, true); },
+    cstr: function (s) {
+      const b = alloc(s.length + 1);
+      for (let i = 0; i < s.length; i++) b.u8[i] = s.charCodeAt(i) & 0xff;
+      b.u8[s.length] = 0;
+      return b;
+    },
+    call: function (nr) {
+      const args = Array.prototype.slice.call(arguments, 1);
+      let r;
+      try { r = sc.apply(null, [nr].concat(args)); }
+      catch (e) { return { nostub: true, rv: -1, err: -1, why: String((e && e.message) || e) }; }
+      if (r.i32 === -1) {
+        let e2 = -1;
+        try { e2 = host().errno(); } catch (e3) {}
+        return { rv: -1, err: e2 };
+      }
+      return { rv: r.i32 | 0 };
+    },
+    open: function (path, flags) {
+      const c = mk.cstr(path);
+      return mk.call(S.open, c.at, flags || 0, 0).rv;
+    },
+    close: function (fd) { if (fd >= 0) mk.call(S.close, fd); },
+    spin: function (ms) { if (ms > 0) { const t = Date.now() + ms; while (Date.now() < t) {} } },
+  };
+
+  /* AIO request on a socketpair, the shape the panic server used. gap delays
+     the write; early deletes before the request can complete; busy deletes
+     while it is still pending. */
+  const aioCase = function (gap, early, busy, cmd) {
+    const res = {};
+    /* URL knobs win over the case's own defaults, so aio-late&gap=200 is the
+       same run as aio-gap200 and any case can be re-timed without a rebuild. */
+    gap = pnum("gap", gap); early = pnum("early", early);
+    busy = pnum("busy", busy); cmd = pnum("cmd", cmd || 1);
+    res.gap = gap; res.early = early; res.busy = busy;
+    const sv = alloc(8);
+    let r = mk.call(FZAIO.pair, 1, 1, 0, sv.at);
+    const fdR = mk.gi32(sv, 0), fdW = mk.gi32(sv, 4);
+    res.pair = r.rv; res.fds = fdR + "/" + fdW; res.cmd = cmd;
+    if (r.rv !== 0 || fdR < 0) return res;
+    const sink = alloc(0x40);
+    const one = alloc(1); one.u8[0] = 0x41;
+    const req = alloc(40);
+    mk.i32(req, 8, 1); mk.ptr(req, 16, sink.at); mk.i32(req, 32, fdR);
+    const idb = alloc(4), stb = alloc(4);
+    r = mk.call(FZAIO.submit, cmd, req.at, 1, 3, idb.at);
+    const id = mk.g32(idb, 0);
+    res.submit = r.rv; res.id = id;
+    if (r.rv !== 0 || id === 0) { mk.close(fdW); mk.close(fdR); return res; }
+    const poll = function () {
+      for (let i = 0; i < 100; i++) {
+        mk.u32(stb, 0, 0);
+        mk.call(FZAIO.poll, idb.at, 1, stb.at);
+        if ((mk.g32(stb, 0) & 0xff) === 3) break;
+        mk.spin(5);
+      }
+      return mk.g32(stb, 0);
+    };
+    if (early) {
+      const d1 = mk.call(FZAIO.del, idb.at, 1, stb.at);
+      res.d1 = d1.rv; res.s1 = mk.gi32(stb, 0);
+      const d2 = mk.call(FZAIO.del, idb.at, 1, stb.at);
+      res.d2 = d2.rv; res.s2 = mk.gi32(stb, 0);
+      mk.spin(gap);
+      mk.call(S.write, fdW, one.at, 1);
+      res.poll = poll();
+    } else if (busy) {
+      const d0 = mk.call(FZAIO.del, idb.at, 1, stb.at);
+      res.d0 = d0.rv; res.s0 = mk.gi32(stb, 0);
+      mk.spin(gap);
+      mk.call(S.write, fdW, one.at, 1);
+      res.poll = poll();
+      const d1 = mk.call(FZAIO.del, idb.at, 1, stb.at);
+      res.d1 = d1.rv; res.s1 = mk.gi32(stb, 0);
+    } else {
+      mk.spin(gap);
+      mk.call(S.write, fdW, one.at, 1);
+      res.poll = poll();
+      const d1 = mk.call(FZAIO.del, idb.at, 1, stb.at);
+      res.d1 = d1.rv; res.s1 = mk.gi32(stb, 0);
+      const d2 = mk.call(FZAIO.del, idb.at, 1, stb.at);
+      res.d2 = d2.rv; res.s2 = mk.gi32(stb, 0);
+    }
+    mk.close(fdW); mk.close(fdR);
+    return res;
+  };
+
+  const evfCase = function () {
+    const res = {};
+    const nm = mk.cstr("kp_evf_" + (Date.now() & 0xffff));
+    const attr = alloc(0x20);
+    const idb = alloc(4); mk.u32(idb, 0, 0xffffffff);
+    const r = mk.call(FZNR.evf_create, nm.at, attr.at, idb.at);
+    const id = mk.g32(idb, 0);
+    res.create = r.rv; res.id = id;
+    if (r.rv !== 0 || id === 0xffffffff) return res;
+    res.set = mk.call(FZNR.evf_set, id, 1).rv;
+    res.clear = mk.call(FZNR.evf_clear, id, 1).rv;
+    res.trywait = mk.call(FZNR.evf_trywait, id, 1, 0).rv;
+    res.cancel = mk.call(FZNR.evf_cancel, id, 0).rv;
+    res.close = mk.call(FZNR.evf_close, id).rv;
+    res.del1 = mk.call(FZNR.evf_delete, id).rv;
+    res.del2 = mk.call(FZNR.evf_delete, id).rv;
+    return res;
+  };
+
+  const osemCase = function () {
+    const res = {};
+    const nm = mk.cstr("kp_osem_" + (Date.now() & 0xffff));
+    const attr = alloc(0x20);
+    const idb = alloc(4); mk.u32(idb, 0, 0xffffffff);
+    const r = mk.call(FZNR.osem_create, nm.at, attr.at, 1, 1, idb.at);
+    const id = mk.g32(idb, 0);
+    res.create = r.rv; res.id = id;
+    if (r.rv !== 0 || id === 0xffffffff) return res;
+    res.post = mk.call(FZNR.osem_post, id, 1).rv;
+    res.trywait = mk.call(FZNR.osem_trywait, id).rv;
+    res.cancel = mk.call(FZNR.osem_cancel, id, 0).rv;
+    res.close = mk.call(FZNR.osem_close, id).rv;
+    res.del1 = mk.call(FZNR.osem_delete, id).rv;
+    res.del2 = mk.call(FZNR.osem_delete, id).rv;
+    return res;
+  };
+
+  const namedobjCase = function () {
+    const res = {};
+    const nm = mk.cstr("kp_no_" + (Date.now() & 0xffff));
+    const attr = alloc(0x20);
+    const idb = alloc(4); mk.u32(idb, 0, 0xffffffff);
+    const r = mk.call(FZNR.namedobj_create, nm.at, 1, attr.at, idb.at);
+    const id = mk.g32(idb, 0);
+    res.create = r.rv; res.id = id;
+    if (r.rv !== 0 || id === 0xffffffff) return res;
+    res.del1 = mk.call(FZNR.namedobj_delete, id).rv;
+    res.del2 = mk.call(FZNR.namedobj_delete, id).rv;
+    return res;
+  };
+
+  const blockpoolCase = function () {
+    const res = {};
+    const nm = mk.cstr("kp_bp_" + (Date.now() & 0xffff));
+    const idb = alloc(4); mk.u32(idb, 0, 0xffffffff);
+    const r = mk.call(FZNR.blockpool_open, nm.at, idb.at);
+    const id = mk.g32(idb, 0);
+    res.open = r.rv; res.id = id;
+    if (r.rv !== 0 || id === 0xffffffff) return res;
+    const mem = alloc(0x1000);
+    res.map = mk.call(FZNR.blockpool_map, id, mem.at, 0x1000, 0).rv;
+    res.unmap1 = mk.call(FZNR.blockpool_unmap, id, mem.at).rv;
+    res.unmap2 = mk.call(FZNR.blockpool_unmap, id, mem.at).rv;
+    res.move = mk.call(FZNR.blockpool_move, id, 0, 0).rv;
+    return res;
+  };
+
+  const uctxCase = function () {
+    const res = {};
+    const tidb = alloc(8);
+    mk.call(S.thr_self, tidb.at);
+    const tid = mk.g32(tidb, 0);
+    const buf = alloc(0x200);
+    res.tid = tid;
+    res.get = mk.call(FZNR.thr_get_ucontext, tid, buf.at).rv;
+    res.suspend = mk.call(FZNR.thr_suspend_ucontext, tid).rv;
+    res.resume = mk.call(FZNR.thr_resume_ucontext, tid).rv;
+    return res;
+  };
+
+  const vqallCase = function () {
+    const res = {};
+    const buf = alloc(0x200);
+    mk.u32(buf, 0, 0x200);
+    res.vq = mk.call(FZNR.virtual_query_all, 0, buf.at).rv;
+    res.vq2 = mk.call(FZNR.virtual_query, buf.at, 0, 0).rv;
+    res.mname = mk.call(FZNR.mname, 0, buf.at, 0x200).rv;
+    return res;
+  };
+
+  const uevtCase = function () {
+    const res = {};
+    const buf = alloc(0x40);
+    res.uevt = mk.call(FZNR.set_uevt, 0, buf.at).rv;
+    res.utc = mk.call(FZNR.utc_to_localtime, 0, buf.at).rv;
+    res.l2u = mk.call(FZNR.localtime_to_utc, 0, buf.at).rv;
+    return res;
+  };
+
+  const thrnameCase = function () {
+    const res = {};
+    const buf = alloc(0x40);
+    res.name = mk.call(FZNR.thr_get_name, 0, buf.at, 0x40).rv;
+    res.chicken = mk.call(FZNR.set_chicken_switches, 0, 0).rv;
+    res.cpumode = mk.call(FZNR.cpumode_yield, 0, 0, 0).rv;
+    res.page = mk.call(FZNR.get_phys_page_size).rv;
+    return res;
+  };
+
+  const mutateCase = function () {
+    const res = {};
+    let nr = pnum("nr", 0);
+    const seedIn = pnum("seed", 1) >>> 0 || 1;
+    if (!nr) nr = FZ_UNGATED[seedIn % FZ_UNGATED.length];
+    const narg = Math.max(1, Math.min(6, pnum("narg", 3)));
+    let seed = seedIn;
+    const pool = [0, 1, -1, 0x1000, 0x7fffffff, -2];
+    const b0 = alloc(0x100), b1 = alloc(0x100);
+    const addr = [b0.at, b1.at, plus(b0.at, 0x40), plus(b1.at, 0x80)];
+    const args = [];
+    for (let i = 0; i < narg; i++) {
+      seed = (seed * 1103515245 + 12345) >>> 0;
+      if ((seed % 10) < 6) args.push(pool[seed % pool.length]);
+      else args.push(addr[seed % addr.length]);
+    }
+    res.nr = nr; res.narg = narg;
+    res.args = args.map(function (a) { return typeof a === "number" ? a : text(a); });
+    const r = mk.call.apply(null, [nr].concat(args));
+    res.rv = r.rv;
+    if (r.err !== undefined) res.err = r.err;
+    if (r.nostub) res.nostub = true;
+    return res;
+  };
+
+  const CASES = [
+    { name: "aio-late",     fn: function () { return aioCase(0, 0, 0); } },
+    { name: "aio-early",    fn: function () { return aioCase(0, 1, 0); } },
+    { name: "aio-busy",     fn: function () { return aioCase(0, 0, 1); } },
+    { name: "aio-gap50",    fn: function () { return aioCase(50, 0, 0); } },
+    { name: "aio-gap200",   fn: function () { return aioCase(200, 0, 0); } },
+    { name: "aio-early100", fn: function () { return aioCase(100, 1, 0); } },
+    { name: "aio-cmd4097",  fn: function () { return aioCase(50, 0, 0, 4097); } },
+    { name: "evf-lifecycle",       fn: evfCase },
+    { name: "osem-lifecycle",      fn: osemCase },
+    { name: "namedobj-lifecycle",  fn: namedobjCase },
+    { name: "blockpool-lifecycle", fn: blockpoolCase },
+    { name: "ucontext",    fn: uctxCase },
+    { name: "vqall",       fn: vqallCase },
+    { name: "uevt",        fn: uevtCase },
+    { name: "thrname",     fn: thrnameCase },
+    { name: "mutate",      fn: mutateCase },
+  ];
+
+  /* ---- resolve every stub a case might need, and report what is absent ---- */
+  const need = [FZAIO.pair, FZAIO.submit, FZAIO.del, FZAIO.poll, S.open, S.close,
+    S.write, S.thr_self, S.ioctl];
+  for (const k in FZNR) need.push(FZNR[k]);
+  for (let i = 0; i < FZ_UNGATED.length; i++) need.push(FZ_UNGATED[i]);
+  const uniq = [];
+  const seenNr = {};
+  for (let i = 0; i < need.length; i++) {
+    if (seenNr[need[i]] === 1) continue;
+    seenNr[need[i]] = 1; uniq.push(need[i]);
+  }
+  const miss = fuzzResolve(uniq);
+  A("fuzz  stubs missing=[" + miss.join(",") + "]");
+
+  if (pget("case", "") === "list") {
+    const names = [];
+    for (let i = 0; i < CASES.length; i++) names.push((i + 1) + ":" + CASES[i].name);
+    A("fuzz  cases " + names.join(" "));
+    out.ok = true;
+    return out;
+  }
+
+  let idx = pnum("step", 0);
+  let name = pget("case", "");
+  if (!name && idx > 0) name = CASES[idx - 1] ? CASES[idx - 1].name : "";
+  if (!name) { A("fuzz  no case -- pass step=1.." + CASES.length + " or case=list"); return out; }
+  if (!idx) {
+    for (let i = 0; i < CASES.length; i++) if (CASES[i].name === name) { idx = i + 1; break; }
+  }
+  const chosen = CASES[idx - 1];
+  if (!chosen || chosen.name !== name) { A("fuzz  unknown case " + name); return out; }
+
+  A("fuzz  start step=" + idx + " case=" + name
+    + " gap=" + pget("gap", "auto") + " early=" + pget("early", "auto")
+    + " busy=" + pget("busy", "auto") + " cmd=" + pget("cmd", "auto")
+    + " nr=" + pnum("nr", 0) + " seed=" + pnum("seed", 1));
+  out.step = idx; out.case = name;
+
+  let result;
+  try { result = chosen.fn(); }
+  catch (e) {
+    A("fuzz  threw " + String((e && e.message) || e));
+    out.ok = false;
+    return out;
+  }
+  A("fuzz  result " + JSON.stringify(result));
+  A("fuzz  done step=" + idx + " case=" + name);
+  out.ok = true;
+  out.result = result;
+  return out;
+}
+
 /* An attempt that fell short leaves its handles live, and those are only
    defused once step 10 is reached -- so stopping on a recoverable miss is the
    worst of both: nothing gained, and a process that hangs when the page goes

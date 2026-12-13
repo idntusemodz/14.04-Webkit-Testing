@@ -27,16 +27,29 @@
 </style>
 </head>
 <body>
-<div id="brand"><b>afterglow · 14.04 · p16 probe</b></div>
+<div id="brand"><b>afterglow · 14.04 · p17 fuzz</b></div>
 <div class="wrap">
-  <h1>Kernel capability probe — <span class="ok">p16</span></h1>
-  <p class="sub">Read-only census. Fires no exploit, patches nothing, safe to re-run.</p>
+  <h1>Panic-oracle fuzzer — <span class="ok">p17</span></h1>
+  <p class="sub">One case per load. Fires no exploit, patches nothing, safe to re-run. A freeze is the finding.</p>
 
   <div class="card">
-    <h2>▶ Run the probe</h2>
-    <p style="margin:0 0 12px;color:var(--dim);font-size:13px">Open this on the PS4 browser. Keep the tab open. The flip census can take ~40 seconds — let it finish.</p>
+    <h2>▶ Run the p16 probe</h2>
+    <p style="margin:0 0 12px;color:var(--dim);font-size:13px">Read-only census of the surviving clone devices and the DCE flip dispatcher. The flip census can take ~40 seconds — let it finish.</p>
     <a class="btn" href="launch.html?log=1&afterglow=probe&jitshm=1">Start p16 probe (with log)</a>
     <a class="btn alt" href="launch.html?afterglow=probe">Start without log</a>
+  </div>
+
+  <div class="card">
+    <h2>💥 Run the p17 fuzzer</h2>
+    <p style="margin:0 0 8px;color:var(--dim);font-size:13px">Each step runs <b>one</b> case and ends with a <code>[kp] fuzz done</code> line. If the console freezes, that line never arrives — and the last <code>[kp] fuzz start</code> names the case. A freeze is a success here, not a failure.</p>
+    <a class="btn" href="launch.html?log=1&afterglow=fuzz&case=list">List the cases</a>
+    <a class="btn alt" href="launch.html?log=1&afterglow=fuzz&step=8">Try step 8 (evf lifecycle)</a>
+    <p style="margin:12px 0 6px;color:var(--dim);font-size:13px">All 16 steps — tap one, wait for <code>done</code>, reload for the next:</p>
+<pre> 1 aio-late        5 aio-gap200      9 osem-lifecycle   13 vqall
+ 2 aio-early       6 aio-early100   10 namedobj         14 uevt
+ 3 aio-busy        7 aio-cmd4097    11 blockpool        15 thrname
+ 4 aio-gap50       8 evf-lifecycle  12 ucontext         16 mutate</pre>
+    <p style="margin:0;color:var(--dim);font-size:13px">AIO knobs: <code>&amp;gap=50&amp;early=1&amp;busy=1&amp;cmd=4097</code>. Raw mutator: <code>&amp;case=mutate&amp;nr=538&amp;narg=3&amp;seed=7</code>.</p>
   </div>
 
   <div class="card">

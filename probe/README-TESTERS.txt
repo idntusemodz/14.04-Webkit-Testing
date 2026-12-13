@@ -503,3 +503,75 @@ RUN:
 
 Send back the whole log, including every "probe flip -> 0x.." line and the
 final "probe flip ..." summary. That summary is the map of the DCE flip engine.
+================================================================================
+p17 -- PANIC-ORACLE FUZZER
+================================================================================
+
+p16 mapped the surface. p17 walks it, one case per page load, looking for the
+one thing no probe can see: a call that wedges the kernel.
+
+WHY A FREEZE IS THE SIGNAL
+
+  Every case prints a final line:
+
+      [kp] fuzz  done step=N case=NAME
+
+  That line is the proof the case returned. If the console freezes, the line
+  never arrives -- and the last line it did send is the case that hung it.
+  A freeze here is not a crash to avoid; it is the result we are hunting,
+  because a wedge inside a delete/close path is the shape of the 14.04 bug.
+
+SAFETY
+
+  No case writes a kernel byte, patches code, or touches the exploit chain.
+  Every descriptor, event flag, semaphore, named object and block pool a case
+  creates is destroyed again at the end of that case. A case is safe to run
+  twice. The destructive poke path (&poke=1) is still off by default and none
+  of the fuzz cases use it.
+
+WHAT THE CASES ARE
+
+  aio-*     the AIO submit/poll/delete shapes the panic server used, with the
+            gap / early / busy knobs, plus the 4097 command
+  evf-*     create, set, clear, trywait, cancel, close, then delete twice
+  osem-*    create, post, trywait, cancel, close, then delete twice
+  namedobj  create, then delete twice
+  blockpool open, map, unmap twice, move
+  ucontext  get / suspend / resume of this thread's ucontext
+  vqall     virtual_query_all / virtual_query / mname
+  uevt      set_uevt / utc_to_localtime / localtime_to_utc
+  thrname   thr_get_name / set_chicken_switches / cpumode_yield
+  mutate    one random ungated syscall with random arguments (seeded)
+
+RUN -- start with the list, then one case at a time
+
+    http://<PC-IP>:8000/launch.html?log=1&afterglow=fuzz&case=list
+    http://<PC-IP>:8000/launch.html?log=1&afterglow=fuzz&step=1
+    http://<PC-IP>:8000/launch.html?log=1&afterglow=fuzz&step=2
+    ...
+
+  or by name:
+
+    http://<PC-IP>:8000/launch.html?log=1&afterglow=fuzz&case=evf-lifecycle
+
+  AIO knobs, same names the panic server used:
+
+    ...&case=aio-late&gap=50&early=1&busy=1&cmd=4097
+
+  raw mutator over the ungated surface:
+
+    ...&case=mutate&nr=538&narg=3&seed=7
+
+WHAT TO SEND BACK
+
+  For each step: every line starting with "[kp] fuzz". If the console freezes,
+  send the last "[kp] fuzz  start ..." line you saw -- that names the case.
+  A freeze is a success, not a failure: note the step and the case name and
+  power-cycle.
+
+  If a case throws instead of running, the line reads
+
+      [kp] fuzz  threw <message>
+
+  and that is also worth sending: it means a stub or an argument shape is
+  wrong, not that the kernel misbehaved.

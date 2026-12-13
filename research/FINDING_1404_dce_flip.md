@@ -122,3 +122,81 @@ with `data[0] = 0xa5a5` and a zeroed `0x1200`-byte buffer.
 Nothing shaped, nothing submitted, nothing written outside our own buffer.
 
 See [PROBE_p16_flip_census.md](PROBE_p16_flip_census.md).
+
+## 7. Correction and definitive reachability (p17 analysis)
+
+The table in section 4 is wrong for several rows. Scanning each handler with
+**exact** boundaries (next table target as the end) shows that the magic gate
+and the container check often live in a *continuation* block reached after the
+initial field checks, not in the handler prologue. Handler `0x08`, for
+example, only reaches `xor r13,0xa5a5` at `caba76a4` after its `copyin`.
+
+### The magic gate, restated exactly
+
+`
+movzx rNd, word ptr [data + 8]
+xor   rN, 0xa5a5
+cmp   rNd, 1
+ja    bad_arguments            ; EINVAL
+mov   rax, [priv + 0x20]       ; per-open flip container
+test  rax, rax
+je    bad_arguments
+mov   rax, [rax + rN*8]        ; slot 0 or slot 1
+test  rax, rax
+je    bad_arguments
+cmp   dword ptr [rax + 0x2dc88], 0
+jne   bad_arguments
+cmp   dword ptr [rax + 0x2c6a4], 0
+jne   bad_arguments
+`
+
+`data[8] ^ 0xa5a5` is an **array index**: `data[8]` selects one of the two
+pointer slots in the container.
+
+### The container slots are never populated
+
+`cabacc90` (called from `d_open`) allocates the container:
+
+`
+kmalloc(0x18) -> rbx
+bzero(rbx, 0x18)
+[rbx + 0x10] = softc
+[rbx + 0x00] = 0
+[rbx + 0x08] = 0
+[softc + 0x20] = rbx
+`
+
+Slots `+0` and `+8` start NULL. A taint scan over the whole `cab8`-`cabc`
+region for any store through a register loaded from `[X+0x20]` finds **no
+write to either slot**, and a windowed scan of every `copyin`/`copyout` call
+finds **no call that takes a container-derived pointer** as source or
+destination. Nothing in the driver ever fills the slots.
+
+Consequence: **every magic-gated handler is structurally unreachable.** It can
+never pass the `je bad_arguments` after loading the slot. p16 sent zeroed
+`data[8]` and got `EINVAL`; sending `data[8]=0xa5a5` would pass the first
+two gates and then die at the NULL slot. The 38-command surface is closed.
+
+### What is actually reachable
+
+Only handlers whose *entire* path avoids both the magic gate and the container:
+
+| sub | target | what it does |
+|---|---|---|
+| `0x18` | `cab96590` | command submit. `copyin` 0x50-byte descriptor from `data[0x10]`; validates cmd type <= 8, index <= 1, count <= 0xf; dispatches through a second table at `caec13dc`. No gate on the path. |
+| `0x1a` | `caba7b90` | leaks 0x18 bytes of the global at `ccae3e00` via `copyout`. |
+| `0x1d` | `caba73d2` | `copyin` 0x10; switch on first dword (1/2/3); sets global `ccae3ed8` to a value <= 0xff. |
+| `0x1e` | `caba7234` | leaks 0x54 bytes of the global `ccae3eb8` via `copyout`. |
+| `0x24` | `caba6eea` | **dud.** Its data source `ccafcec0` is only ever zeroed, so the `je` takes the NULL branch and it copies out a zeroed buffer. |
+
+All of these are info leaks of module globals or benign one-byte setters. None
+of them dereferences a user pointer as a kernel pointer, and none performs an
+unvalidated write. The `0x18` submit path bounds-checks its indices
+(`[rbp-0x7c] <= 1`, `[rbp-0x78] <= 0xf`) before indexing the per-engine
+tables at `ccae23b0` (stride 0x498).
+
+### Verdict
+
+The `/dev/dce` flip surface is **not** a kernel-escalation vector on 14.04.
+Its gated half is dead by construction (slots never written); its reachable
+half is info leak and control only.
