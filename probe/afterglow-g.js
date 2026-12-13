@@ -4501,6 +4501,100 @@ export function runFuzz(ctx) {
     return res;
   };
 
+  /* Cross-family id confusion.
+
+     evf, osem and the AIO requests all publish their ids through the same idt
+     at proc+0xab8, and every handler looks its id up in that table before it
+     knows what kind of object the id names. So an evf id handed to osem_post
+     reaches the osem code with an evf object behind it. If any handler trusts
+     the table entry without re-checking the object type, that is a type
+     confusion, and a type confusion in a kernel that copies through the
+     object is a write primitive.
+
+     Nothing here allocates in the kernel except the four creates, and the
+     stale phase only touches ids this same run already created. Each call
+     prints its own line before it runs, so a freeze is named by the last line
+     on the host. No wait/blocking variant is used: trywait cannot sleep. */
+  const typefuzzCase = function () {
+    const res = {};
+    const log = [];
+    const run = function (label, fn) {
+      A("typefuzz " + label + " ...");
+      let r;
+      try { r = fn(); } catch (e) {
+        r = { rv: "threw", why: String((e && e.message) || e) };
+      }
+      const s = (r && r.rv !== undefined)
+        ? (r.rv + (r.err !== undefined ? "/e" + r.err : "") + (r.nostub ? "/nostub" : ""))
+        : String(r);
+      A("typefuzz " + label + " = " + s);
+      log.push(label + "=" + s);
+      return r;
+    };
+
+    const tag = (Date.now() & 0xffff);
+    const nE = nmblk("tf_e" + tag), nS = nmblk("tf_s" + tag), nN = nmblk("tf_n" + tag);
+    const buf = alloc(0x500);
+    let eId = -1, sId = -1, nId = -1;
+
+    run("mk-evf", function () {
+      const r = mk.call(FZNR.evf_create, nE.at, 0);
+      if (r.rv >= 0) eId = r.rv >>> 0;
+      return r;
+    });
+    run("mk-osem", function () {
+      const r = mk.call(FZNR.osem_create, nS.at, 0, 0, 1);
+      if (r.rv >= 0) sId = r.rv >>> 0;
+      return r;
+    });
+    run("mk-named", function () {
+      const r = mk.call(FZNR.namedobj_create, nN.at, 0, 0);
+      if (r.rv >= 0) nId = r.rv >>> 0;
+      return r;
+    });
+    res.ids = [eId, sId, nId];
+
+    /* Every id handed to every sibling handler, in the order that does the
+       least damage first. A handler that returns ENOENT is re-checking the
+       type; one that returns 0 has accepted a foreign object. */
+    const ids = [["e", eId], ["s", sId], ["n", nId]];
+    for (let i = 0; i < ids.length; i++) {
+      const t = ids[i][0], id = ids[i][1];
+      if (id < 0) continue;
+      run("evf_set(" + t + ")", function () { return mk.call(FZNR.evf_set, id, 1); });
+      run("evf_clear(" + t + ")", function () { return mk.call(FZNR.evf_clear, id, 0); });
+      run("evf_trywait(" + t + ")", function () { return mk.call(FZNR.evf_trywait, id); });
+      run("osem_post(" + t + ")", function () { return mk.call(FZNR.osem_post, id, 1); });
+      run("osem_trywait(" + t + ")", function () { return mk.call(FZNR.osem_trywait, id); });
+      run("namedobj_delete(" + t + ")", function () { return mk.call(FZNR.namedobj_delete, id, 0); });
+      run("ucontext(" + t + ")", function () { return mk.call(FZNR.thr_get_ucontext, id, buf.at); });
+    }
+
+    /* Tear the objects down through their own families, then use every id
+       again. A stale id that still resolves is a use-after-free: the object is
+       freed but the table entry still points at it. */
+    if (eId >= 0) run("del-evf", function () { return mk.call(FZNR.evf_delete, eId); });
+    if (sId >= 0) run("del-osem", function () { return mk.call(FZNR.osem_delete, sId); });
+    if (nId >= 0) run("del-named", function () { return mk.call(FZNR.namedobj_delete, nId, 0); });
+
+    if (eId >= 0) {
+      run("stale-set-evf", function () { return mk.call(FZNR.evf_set, eId, 1); });
+      run("stale-trywait-evf", function () { return mk.call(FZNR.evf_trywait, eId); });
+      run("stale-del-evf", function () { return mk.call(FZNR.evf_delete, eId); });
+      run("stale-uctx-evf", function () { return mk.call(FZNR.thr_get_ucontext, eId, buf.at); });
+    }
+    if (sId >= 0) {
+      run("stale-post-osem", function () { return mk.call(FZNR.osem_post, sId, 1); });
+      run("stale-trywait-osem", function () { return mk.call(FZNR.osem_trywait, sId); });
+      run("stale-del-osem", function () { return mk.call(FZNR.osem_delete, sId); });
+    }
+    if (nId >= 0) {
+      run("stale-del-named", function () { return mk.call(FZNR.namedobj_delete, nId, 0); });
+    }
+    res.log = log.length;
+    return res;
+  };
+
   const CASES = [
     { name: "aio-late",     fn: function () { return aioCase(0, 0, 0); } },
     { name: "aio-early",    fn: function () { return aioCase(0, 1, 0); } },
@@ -4518,6 +4612,7 @@ export function runFuzz(ctx) {
     { name: "uevt",        fn: uevtCase },
     { name: "thrname",     fn: thrnameCase },
     { name: "mutate",      fn: mutateCase },
+    { name: "typefuzz",    fn: typefuzzCase },
   ];
 
   /* ---- resolve every stub a case might need, and report what is absent ---- */

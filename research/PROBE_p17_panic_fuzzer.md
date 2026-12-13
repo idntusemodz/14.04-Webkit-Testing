@@ -36,7 +36,7 @@ A case that merely errors still answers, so *"no result"* is a real signal.
 - A case is safe to run twice.
 - The destructive `&poke=1` path stays off by default; no case uses it.
 
-## The 16 cases
+## The 17 cases
 
 | # | case | shape |
 |---|------|-------|
@@ -56,11 +56,25 @@ A case that merely errors still answers, so *"no result"* is a real signal.
 | 14 | `uevt` | `set_uevt` / `utc_to_localtime` / `localtime_to_utc` |
 | 15 | `thrname` | `thr_get_name` / chicken switches / `cpumode_yield` |
 | 16 | `mutate` | seeded random call into any ungated Sony syscall |
+| 17 | `typefuzz` | cross-family id confusion + stale-id use-after-free |
 
 The lifecycle cases are the point. Sony's id-table objects (evf, osem,
 namedobj, blockpool) are the only ungated surface with create/delete pairs,
 and a double delete or use-after-close there is precisely the bug class the
 port needs.
+
+Case 17 sharpens that. evf, osem and the AIO requests all publish their ids
+through **one** idt at `proc + 0xab8`, and every handler looks an id up in
+that shared table before it knows what kind of object the id names. So an
+evf id handed to `osem_post` reaches the osem code with an evf object behind
+it. If a handler trusts the table entry without re-checking the object type,
+that is a type confusion — and a type confusion in a kernel that copies
+through the object is a write primitive. The case creates one of each, hands
+every id to every sibling handler, tears the objects down through their own
+families, then reuses every id (a stale id that still resolves is a
+use-after-free). Each call prints its own line before it runs, so a freeze is
+named by the last line. No blocking variant is used — `trywait`, never
+`wait` — so a wrong id cannot simply sleep forever.
 
 ## URL surface
 
