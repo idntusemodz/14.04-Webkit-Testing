@@ -128,6 +128,79 @@ e1  EPERM  -> d_ioctl ran but the device-index test refused us
 e22 EINVAL -> d_ioctl ran AND passed -> full dispatch reachable
 ```
 
+## MEASURED (p35, console 192.168.1.59, 2026-12-13)
+
+```
+AG probe dmioctl dmem0 bad=e22 q2=0x0 q15=0x0 q17=e2
+```
+
+Interpretation:
+
+* **`bad=e22` (EINVAL)** — the unknown command `0xdeadbeef` reached
+  `dmem_ioctl`'s final `EINVAL` arm. That means `d_ioctl` was called **and the
+  device-index / gate4 test at `0x2843b7` passed**. The full dmem command
+  dispatch **is reachable from the WebKit sandbox.** This is new: the device
+  lane was previously declared closed on `read`/`mmap` evidence alone.
+* **`q2=0x0`, `q15=0x0`** — `0x80108002` / `0x80108015` returned **success**
+  (not `-1`). With a zeroed buffer, `addr=0`, `len=0`, so `0x278320` computed
+  `r15 = min(0x500000000-0, 0) = 0` and took the empty-range exit
+  (`0x2786b9`, returns `r13d = 0`). So these are a **no-op success**, not a
+  primitive — but they prove the range handlers are entered and their
+  parameter validation accepts our arguments.
+* **`q17=e2` (ENOENT)** — `0x80108017` → `0x3781d0` (`trcmem_pager.c`) did a
+  `vm_map_lookup` on address 0 and found nothing. Exactly the expected
+  "lookup miss" path. Confirms the pager helper is reached and rejects a
+  non-trcmem address cleanly.
+* mmap is still refused: `o0=e1 o1000=e1 o100000=e1` — gate3 (`0x3b35c0`)
+  keeps blocking `d_mmap`, while `d_ioctl` keeps working. **The asymmetry is
+  now proven on hardware, not just statically.**
+
+### What the range handlers actually are
+
+`0x278320(dev, proc, addr, len, flag)` is in **`kern_dmem.c`**, not
+`trcmem_pager.c`. Decoded:
+
+```
+if ((addr | len) & 0x8000000000003fff) return EINVAL   /* 16 KB aligned, bit63 clear */
+if (addr > 0x4fffffffff)               return EINVAL
+r15 = min(0x500000000 - addr, len)
+if (!r15)                              return 0        /* empty range */
+if (dev == -1) dev = proc->[0x8a4]
+inst = dmem_table + dev*0x1e0
+obj  = 0x276030(proc, inst, 0)          /* per-process dmem object (ACL) */
+bzero(inst+0x190, 0x43f)                /* fixed scratch clear */
+/* walk vm_map entries, match entry->object == obj, range overlap, */
+/* then 0x277130(map,entry,addr) / 0x2786d0(map,entry) per entry */
+```
+
+It operates **only on entries whose `entry->object` is the caller's own dmem
+object**, so it is scoped to our process. `flag=1` (`0x80108002`) takes the
+complex per-entry branch; `flag=0` (`0x80108015`) the simpler one.
+
+### The other map command
+
+`0x80188008` validates `offset` (16 KB aligned, `offset+size ≤ 0xfc00000000`,
+region index `≤ 0x3a`, `region ≤ 2`, `size ≥ 0`) then does:
+
+```
+vt = *[0x1a21b70]          /* BSS global, set at runtime */
+vt[0x30](region+1, offset, size)
+```
+
+i.e. a vtable dispatch to the dmem instance's map method. The global is zero
+in the static image, so the target cannot be resolved offline — it has to be
+observed on hardware.
+
+### Verdict
+
+Reachability: **proven**. Primitive: **not demonstrated.** Every dmem handler
+audited so far is scoped to the caller's own dmem object and takes no
+attacker-controlled copy length. The ioctl arg buffer is allocated by devfs
+at `IOCPARM_LEN(cmd)` bytes and every handler reads within it (checked: the
+one zero-length command `0x2000800b` is `_IO` and never dereferences `data`).
+So the ioctl ABI is well-formed; the open question is only what `vt[0x30]`
+does with `offset`.
+
 ## Method note
 
 `_dev_ioctl.py` / `_dev_ioctl_scan.py` enumerate the `cdevsw` table, extract
