@@ -96,18 +96,50 @@ p29 passed only the id, so neither handler ever reached its lookup. p30 added
 the extra arguments but left `evf`'s flags at `0`, which is the one value the
 mask rejects. p31 passes `(id, out, 1, 0)` and `(id, 1)`.
 
-The p30 run already showed the correction working on the osem side:
+The p30 run already showed the correction working on the osem side, and p31
+finished it for evf:
 
-| call | p29 | p30 |
-|---|---|---|
-| `osem_trywait(s)` own id | `-1/e22` | **`0`** — took the post, wait logic reached |
-| `osem_trywait(e)` foreign id | `-1/e22` | `-1/e3` — lookup reached, tag rejected |
-| `osem_trywait(n)` foreign id | `-1/e22` | `-1/e3` — same |
-| `evf_trywait(e)` own id | `-1/e22` | `-1/e22` — flags still 0 |
+| call | p29 | p30 | p31 |
+|---|---|---|---|
+| `osem_trywait(s)` own id | `-1/e22` | **`0`** | **`0`** |
+| `osem_trywait(e)` foreign id | `-1/e22` | `-1/e3` | `-1/e3` |
+| `osem_trywait(n)` foreign id | `-1/e22` | `-1/e3` | `-1/e3` |
+| `evf_trywait(e)` own id | `-1/e22` | `-1/e22` | **`-1/e16` EBUSY** |
+| `evf_trywait(s)` foreign id | `-1/e22` | `-1/e22` | `-1/e3` |
+| `evf_trywait(n)` foreign id | `-1/e22` | `-1/e22` | `-1/e3` |
+| `stale-trywait-evf` | `-1/e22` | `-1/e22` | `-1/e3` |
 
 `osem_trywait(s) = 0` is the important row: the semaphore was created with
 initial count 0, posted once, and the trywait consumed it. That is the wait
 state machine running, not an early rejection.
+
+`evf_trywait(e) = EBUSY (16)` is the matching row for evf: the flag was
+created unset, `evf_set` then `evf_clear` left it clear, and a non-blocking
+wait on a clear flag answers EBUSY. That is the wait logic's own verdict, not
+a mask check — which is exactly what p29 and p30 never reached.
+
+The evf flags word deserves a note, because it is easy to get wrong:
+`(flags & 3)` must be `1` or `2` (`0` and `3` are both rejected), and
+`(flags & 0x30)` must not be `0x30`. `1` is the plain "wait for set" mode.
+The p31 run also showed a stale id answering `EINVAL` rather than `ESRCH` in
+one position; the on-screen value and the beacon log disagree for that single
+line, and the log is known to drop beacons, so the reading is "rejected"
+either way. It does not affect the conclusion.
+
+## The id counter moves in steps of 8192
+
+Three runs on the same console returned:
+
+| run | evf | osem | namedobj |
+|---|---|---|---|
+| p29 | 99 | 100 | 101 |
+| p30 | 8292 | 8291 | 8293 |
+| p31 | 16483 | 16484 | 16485 |
+
+The ids increase by roughly `0x2000` per run and are not reused. The idt
+index space is `0x1fff` wide (`and ebx, 0x1fff` in the lookup), so the counter
+appears to carry a generation in the bits above the index. Worth knowing when
+reading future runs; it is not a defect.
 
 ## Consequence
 
