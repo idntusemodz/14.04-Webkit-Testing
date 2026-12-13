@@ -4625,26 +4625,43 @@ export function runFuzz(ctx) {
      fewer, the census says which of our lanes were never actually reachable.
 
      Nothing here calls the kernel at all -- it is a read of the library image,
-     so the case cannot destabilise anything. The scan range is the first
-     0x200000 bytes by default and can be widened with &limit= in bytes. */
+     so the case cannot destabilise anything.
+
+     The scan is sliced on purpose. Every launch.html load pins about 137 MB in
+     the browser process for the life of that process (promotion is off), so
+     after a dozen runs the browser is short of memory and a long scan is the
+     thing that finally fails. &from= and &limit= are byte offsets into
+     libkernel, so the sweep can be done in pieces on a tired browser, and
+     progress is printed every 0x40000 bytes so a scan that dies still says
+     where it got to. */
   const stubsCase = function () {
     const c = host();
     const res = {};
     const base = c.libkernelBase;
     if (!base) { res.noBase = 1; return res; }
+    const from = pnum("from", 0) >>> 0;
     const limit = pnum("limit", 0x200000) >>> 0;
+    const end = from + limit;
     const found = {};
     let hits = 0;
-    for (let o = 0; o < limit; o += 16) {
+    let mark = from;
+    for (let o = from; o < end; o += 16) {
       const q = c.p.read8(base.add32(o));
-      if ((q.low & 0x00ffffff) !== 0xc0c748 || (q.hi >>> 24) !== 0x49) continue;
-      const n = ((q.low >>> 24) | ((q.hi & 0x00ffffff) << 8)) >>> 0;
-      hits++;
-      if (!found[n]) found[n] = base.add32(o);
+      if ((q.low & 0x00ffffff) === 0xc0c748 && (q.hi >>> 24) === 0x49) {
+        const n = ((q.low >>> 24) | ((q.hi & 0x00ffffff) << 8)) >>> 0;
+        hits++;
+        if (!found[n]) found[n] = base.add32(o);
+      }
+      if (o - mark >= 0x40000) {
+        mark = o;
+        A("stubs +0x" + (o - from).toString(16) + " of 0x" + limit.toString(16)
+          + " hits=" + hits);
+      }
     }
     const nums = [];
     for (const k in found) nums.push(parseInt(k, 10));
     nums.sort(function (a, b) { return a - b; });
+    res.from = from;
     res.limit = limit;
     res.hits = hits;
     res.count = nums.length;

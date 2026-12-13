@@ -69,13 +69,22 @@ reached through a 16-byte `libkernel_web` stub:
 ```
 
 `fuzzResolve` only searches for the handful of numbers a case needs. `stubs`
-instead sweeps the whole mapping (first `0x200000` bytes, widen with
-`&limit=`) and reports every stub it finds, compressed into ranges. The point
-is that the reachable surface gets **measured rather than assumed**: if
-14.04's `libkernel_web` exposes a number 14.02's did not, that number is new
-attack surface nobody has audited; if it exposes fewer, the census names which
-lanes were never actually reachable. The case is a read of the library image,
-so it cannot destabilise anything.
+instead sweeps the whole mapping and reports every stub it finds, compressed
+into ranges. The point is that the reachable surface gets **measured rather
+than assumed**: if 14.04's `libkernel_web` exposes a number 14.02's did not,
+that number is new attack surface nobody has audited; if it exposes fewer, the
+census names which lanes were never actually reachable. The case is a read of
+the library image, so it cannot destabilise anything.
+
+The sweep is sliced, because the browser has a memory ceiling — see
+`OPERATING_1404_browser_memory.md`. `&from=` and `&limit=` are byte offsets,
+and progress prints every `0x40000` bytes:
+
+```
+?afterglow=fuzz&case=stubs                          full 0x200000 sweep
+?afterglow=fuzz&case=stubs&limit=0x80000            first 512 KB
+?afterglow=fuzz&case=stubs&from=0x80000&limit=0x80000   second slice
+```
 
 The lifecycle cases are the point. Sony's id-table objects (evf, osem,
 namedobj, blockpool) are the only ungated surface with create/delete pairs,
