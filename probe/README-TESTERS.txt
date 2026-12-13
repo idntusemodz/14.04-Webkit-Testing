@@ -1,4 +1,4 @@
-afterglow 14.04 -- CAPABILITY PROBE p16 (testers)
+afterglow 14.04 -- CAPABILITY PROBE p35 (testers)
 ================================================
 
 WHAT THIS DOES
@@ -630,3 +630,64 @@ WHAT TO SEND BACK
 The "fuzz result" line, verbatim. "missing" is the decisive part: it is the
 list of syscalls the browser cannot reach, which lets us drop them from the
 audit and focus only on what it can.
+
+===============================================================================
+UPDATE (p35): /dev/dmem0 ioctl -- is the command dispatch reachable?
+
+WHY THIS EXISTS
+
+The static audit of every device d_ioctl that the sandbox can open is done:
+rng, dce, dipsw, random/urandom are all clean or dead. One node is left, and
+it is the only one whose mmap method is refused by a credential test:
+
+    /dev/dmem0   open=rw   mmap=EPERM (e1)
+
+dmem is the physical-memory device. Its mmap handler checks THREE credential
+predicates (gate1, gate2, gate3). The third one, 0x3b35c0, is what returns
+EPERM on this console -- the browser's credential type matches one of the
+three ids that predicate rejects.
+
+Its d_ioctl handler, 0xffffffffca90c320, checks only gate1 and gate2, then a
+device-index test, and NEVER calls gate3. So if the device-index test passes
+for /dev/dmem0, the whole dmem command dispatch is reachable from the browser
+even though mmap is refused. One command in that dispatch (0xc0408013 ->
+0x377f90) creates a mapping and itself has no credential check at all.
+
+This probe answers only "is the dispatch reachable". It does not try to map
+anything.
+
+WHAT IT DOES
+
+Opens /dev/dmem0 O_RDWR, then fires four commands with a zeroed 64-byte
+buffer:
+
+    0xdeadbeef   unknown command  -> baseline
+    0x80108002   query            -> 0x278320 (region / vm_map lookup)
+    0x80108015   query            -> same path
+    0x80108017   page helper      -> 0x3781d0, addr 0 -> lookup miss
+
+Every one fails its own argument validation with a zeroed buffer and returns
+before it can allocate, map or free anything. Nothing is shaped, nothing is
+written outside our own buffer, the fd is closed again. Safe to re-run.
+
+HOW TO RUN IT
+
+    http://<PC-IP>:8000/launch.html?log=1&afterglow=probe
+
+p35 runs automatically in the same pass as p14/p15/p16.
+
+WHAT TO SEND BACK
+
+One line:
+
+    probe dmioctl dmem0 bad=<x> q2=<x> q15=<x> q17=<x>
+
+The baseline "bad=" value is the whole result:
+
+    bad=e25   ENOTTY  -> devfs never called d_ioctl (lane closed)
+    bad=e1    EPERM   -> d_ioctl ran but the device-index test refused us
+    bad=e22   EINVAL  -> d_ioctl ran AND passed -> full dispatch is reachable
+
+If bad=e22, the dmem physical-memory API is live from the browser and the
+next step is a shaped, non-destructive map probe. If bad=e1 or e25, the last
+allowlisted device surface is closed and the device lane is genuinely done.

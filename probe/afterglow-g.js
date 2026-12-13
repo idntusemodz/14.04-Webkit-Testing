@@ -2582,6 +2582,51 @@ function probeFlipCensus() {
   return parts;
 }
 
+/* ------------------------------- /dev/dmem0 ioctl reachability (p18)
+
+   dmem's d_ioctl (0xffffffffca90c320) checks only gate1 (0x3b36f0) and
+   gate2 (0x3b3730) plus a device-index/gate4 test at 0x2843c3. It does NOT
+   check gate3 (0x3b35c0) -- the exact predicate that makes dmem mmap return
+   EPERM (1) on this console. So if the device-index test passes for
+   /dev/dmem0, the whole dmem command dispatch is reachable from the browser
+   even though mmap is refused. One of those commands (0xc0408013 ->
+   0x377f90) creates a mapping and itself has no credential check.
+
+   This probe answers only "is the dispatch reachable". It fires an unknown
+   command and three query commands, all with a zeroed 64-byte buffer, so
+   every one fails its own argument validation and returns before it can
+   allocate, map or free anything. Nothing is shaped, nothing is written
+   outside our buffer, the fd is closed again. Safe to re-run.
+
+   The baseline errno is the whole result:
+     e25 ENOTTY -> devfs never called d_ioctl
+     e1  EPERM  -> d_ioctl ran but the device-index/gate4 test refused us
+     e22 EINVAL -> d_ioctl ran AND passed -> full dispatch is reachable */
+const DMEM_IOCTL = [
+  [0xdeadbeef, "bad"],     /* baseline: unknown command                */
+  [0x80108002, "q2"],      /* -> 0x278320 region/vm_map lookup         */
+  [0x80108015, "q15"],     /* same path                                */
+  [0x80108017, "q17"],     /* -> 0x3781d0, addr 0 -> lookup miss       */
+];
+
+function probeDmemIoctl() {
+  const fd = sc(S.open, cstr("/dev/dmem0").at, 2).i32;
+  if (fd < 0) { say("probe dmioctl dmem0 O_RDWR failed e" + host().errno()); return; }
+  const parts = [];
+  for (let i = 0; i < DMEM_IOCTL.length; i++) {
+    const cmd = DMEM_IOCTL[i][0], name = DMEM_IOCTL[i][1];
+    const buf = alloc(64); buf.u8.fill(0);
+    let rv;
+    try { rv = sc(S.ioctl, fd, cmd, buf.at).i32; }
+    catch (e) { parts.push(name + "=threw"); continue; }
+    if (rv === -1) parts.push(name + "=e" + host().errno());
+    else parts.push(name + "=0x" + (rv >>> 0).toString(16));
+  }
+  sc(S.close, fd);
+  say("probe dmioctl dmem0 " + parts.join(" "));
+  return parts;
+}
+
 function probeOpenCandidates() {
   const out = [];
   for (let i = 0; i < CANDIDATES.length; i++) {
@@ -3145,6 +3190,8 @@ export function probeAfterglow(ctx) {
   catch (e) { say("probe dcectx threw " + (e && e.message)); }
   try { probeFlipCensus(); }
   catch (e) { say("probe flip   threw " + (e && e.message)); }
+  try { probeDmemIoctl(); }
+  catch (e) { say("probe dmioctl threw " + (e && e.message)); }
   try { probeCensus(); }
   catch (e) { say("probe census   threw " + (e && e.message)); }
   try { probeUngated(); }
