@@ -2,7 +2,7 @@ import { establishPrimitive } from "./core.js?v=1403";
 import { installWindowP, pairStatus } from "./mem.js?v=1402";
 import { int64 } from "./int64.js?v=1402";
 import { offsetsFor, PS4 } from "./ps4_offsets.js?v=1404p1";
-import * as afterglowModule from "./afterglow-g.js?v=1404p18";
+import * as afterglowModule from "./afterglow-g.js?v=1404p19";
 
 const outEl = document.getElementById("out");
 const stateEl = document.getElementById("state");
@@ -72,7 +72,10 @@ const FROM_LANDING = (function () {
    nothing. */
 const SENT_HOME = (function () {
   const want = params.get("afterglow");
-  if (!want || want === "probe" || FROM_LANDING) return false;
+  /* A probe and a fuzz case fire nothing and patch nothing, so they are
+     allowed to be opened directly -- a restored tab re-running one costs
+     nothing. Everything else bounces home, as before. */
+  if (!want || want === "probe" || want === "fuzz" || FROM_LANDING) return false;
   try {
     /* Pin the page to the .fail look: the message lives in #msg, which is
        hidden in log mode, and the URL decides whether log mode is on. */

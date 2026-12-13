@@ -504,10 +504,10 @@ RUN:
 Send back the whole log, including every "probe flip -> 0x.." line and the
 final "probe flip ..." summary. That summary is the map of the DCE flip engine.
 ================================================================================
-p18 -- PANIC-ORACLE FUZZER
+p19 -- PANIC-ORACLE FUZZER
 ================================================================================
 
-p16 mapped the surface. p18 walks it, one case per page load, looking for the
+p16 mapped the surface. p19 walks it, one case per page load, looking for the
 one thing no probe can see: a call that wedges the kernel.
 
 WHY A FREEZE IS THE SIGNAL
