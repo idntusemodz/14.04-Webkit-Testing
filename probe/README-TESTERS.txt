@@ -1,4 +1,4 @@
-﻿afterglow 14.04 -- CAPABILITY PROBE p38 (testers)
+﻿afterglow 14.04 -- CAPABILITY PROBE p39 (testers)
 ================================================
 
 WHAT THIS DOES
@@ -857,3 +857,31 @@ WHAT TO SEND BACK
 Expected: four e22; reg shows the live dmem windows; reg<idx>=0x0 with
 chk=same. That confirms the static decode and proves the write path is a
 no-op. chk=CHANGED would mean the register is not what the decode says.
+
+===============================================================================
+CORRECTION (p39): query output offsets were off by 8
+
+The 0xc018800c handler calls vt+0x38 like this:
+
+    mov  rsi, [rbp-0x38]     ; rsi = data
+    lea  rdx, [rsi + 8]      ; rdx = data + 8
+    call [vt + 0x38]         ; (idx = region+1, out_start = data, out_end = data+8)
+
+The reader stores start at [out_start] and length at [out_end], so the answers
+land at:
+
+    data[0]  = start VA
+    data[8]  = length
+
+p38 read them at data[8] and data[0x10], which is wrong by 8 bytes. Fixed.
+The region index is still read from data[0x10] on the way in.
+
+No safety impact: with the wrong offsets the bounds looked invalid, so the
+write-back step took its skip-unset path and never fired 0x80188008 at all.
+p39 reads the right fields, so reg/wb/chk are now meaningful.
+
+WHAT TO SEND BACK (unchanged shape)
+
+    probe dmemmap neg   r3=<x> va0=<x> algn=<x> szal=<x>
+    probe dmemmap reg   0x<start>+0x<len> ...
+    probe dmemmap dmem0 ... reg<idx>=0x0 chk=same

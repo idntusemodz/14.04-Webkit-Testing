@@ -2707,16 +2707,17 @@ function dmGet64(b, off) {
   return (b.dv.getUint32(off + 4, true) * 0x100000000) + b.dv.getUint32(off, true);
 }
 
-/* 0xc018800c: region is read from data[0x10], the answer lands at data[8]
-   (start) and data[0x10] (length), so the buffer is only IOCPARM_LEN(0x18)
-   bytes and the region field is overwritten by the length. */
+/* 0xc018800c: the handler reads the region index from data[0x10] and calls
+   vt+0x38 with (idx, out_start = data, out_end = data+8). The reader stores
+   start at [out_start] and length at [out_end], so the answers land at
+   data[0] and data[8] -- NOT at 8 and 0x10. Buffer is IOCPARM_LEN = 24. */
 function dmQuery(fd, region) {
   const b = dmBuf(0, 0, region);
   let rv;
   try { rv = sc(S.ioctl, fd, DMEM_BOUNDS_CMD, b.at).i32; }
   catch (e) { return null; }
   if (rv === -1) return null;
-  return [dmGet64(b, 8), dmGet64(b, 0x10)];
+  return [dmGet64(b, 0), dmGet64(b, 8)];
 }
 
 function probeDmemMapCmd() {
