@@ -242,13 +242,66 @@ are *already* in the object. A freshly inserted object has none, so
 `0xc0408013` + `0x80108017` cannot manufacture pages out of a physical
 offset. **No physmem primitive from this pair.**
 
-### The one unresolved target
+### `0x80188008` RESOLVED — it is a bounds register, not a mapper
 
-`0x80188008`'s `[[0x1a21b70]+0x30]` vtable call remains unresolved offline
-(the global is zero in the image). It is the only reachable dmem command that
-takes an arbitrary `offset` (`≤ 0xfc00000000`) rather than a 2 MB object, so
-it is the only remaining candidate — and it can only be characterised at
-runtime.
+The vtable global is **not** zero-initialised at runtime. It holds
+`0xffffffffcc144220`; slot `+0x30` is `0xffffffffcab5f480`, a tail jump to
+`0x4d0ac0`, which decodes in full:
+
+```
+0x4d0ac0(idx, addr, len):
+  if (idx > 3) return EINVAL
+  start = addr >> 12
+  end   = ((addr + len) >> 12) - 1        /* 0 when len == 0 */
+  mtx_lock(...)
+  tableA[idx] = start
+  tableB[idx] = end
+  mtx_unlock(...)
+  return 0
+```
+
+Slot `+0x38` (`0xffffffffcab5f490`) is the matching reader:
+
+```
+0x4d7490(idx, out_start, out_end):
+  out_start[0] = tableA[idx] << 12
+  out_end[0]   = (tableB[idx] - tableA[idx]) << 12 + 0x1000
+```
+
+Both slots touch the **same two globals** (`0x23d45b0`, `0x23d45d0`), so
+`0x80188008` is a per-region bounds register and nothing more:
+
+* no `vm_map` operation, no `pmap`, no page-table write;
+* no `copyin`/`copyout`, no length-driven copy;
+* `idx` is bounded to `1..3`;
+* the four helper calls in the body are mutex lock/unlock pairs
+  (`lock cmpxchg qword ptr [obj+0x18]`).
+
+**No primitive.** The device lane is closed.
+
+### The matching query command is `0xc018800c`
+
+`0x80108014` is **not** a handled command — it appears in the dispatch only as
+a comparison boundary (`cmp r12, 0x80108014 ; jg ...`), and firing it falls
+through to the common `EINVAL` return. The real reader is jump-table entry 0
+of `0xc018800c..f` (table at `0x7c2f4c`), which does:
+
+```
+0x2844f3:
+  region = data[0x10] ; if (region > 2) return EINVAL
+  call [[0x1a5a170] + 0x38](region + 1, data + 8)
+  → data[8]  = start VA
+    data[0x10] = length
+```
+
+`IOCPARM_LEN(0xc018800c)` is 24 bytes, so both outputs fit.
+
+Because the register is global and writable from the sandbox, the probe now
+queries regions 0..2 with `0xc018800c`, picks the first *set* region, writes
+its own `(start, length)` back through `0x80188008` — which recomputes exactly
+`tableA = start >> 12` and `tableB = ((start+len) >> 12) - 1`, the values
+already there — and then re-queries to prove it is byte-identical. If no
+region is set the write is skipped rather than creating one. A true no-op.
 
 ## Method note
 
